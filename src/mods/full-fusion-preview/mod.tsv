@@ -1,0 +1,6 @@
+name	Full fusion preview
+description	Stuff like status changes and skills from items are now shown in the fusion preview. Similar to the PSP version.
+default	no
+always	no
+release	yes
+requires	base

@@ -1,0 +1,2 @@
+file	order	line	if	unless	note
+ADV	145	.include "adv.asm"			--mods=full-fusion-preview: the fusion result page shows the bonuses and the seventh skill

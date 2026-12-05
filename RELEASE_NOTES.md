@@ -5,6 +5,7 @@
   - Everyone's "Spell card!" line was the previous party member's (Eriko said Mark's "Spell card! Hit me!").
   - Lots of the answers when a demon asks for an item were another member's or repeated someone else's, like "Yes." where it should be "Okay!"
 - Option to see a WEAK! and RESIST! when well you hit a weakness or a resistance. Fixes it better in your mind especially when the texts for them are forced to be tiny.
+- New mod for displaying what the item does the Persona. Like an extra skill or status changes. Like the PSP version. Is it too much QOL?
 
 # 2026-11-23
 - Fixed the game freezing when the spell card list opens with a full card pack (discarding or trading a card).
