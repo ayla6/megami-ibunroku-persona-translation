@@ -1,6 +1,8 @@
 """Configuration-specific preparation and ending products; never disc snapshots."""
 from __future__ import annotations
 
+import functools
+
 import csv
 from importlib.metadata import distributions
 from collections.abc import Callable
@@ -37,7 +39,9 @@ def source_inputs() -> list[Path]:
             and not p.name.startswith('vwf_preview')]
 
 
+@functools.cache
 def versions() -> tuple[str, ...]:
+    """Installed package versions: read once per process (every cache key asks)."""
     from PIL import features
     return (*sorted(f'{d.metadata["Name"]}=={d.version}' for d in distributions()
                     if d.metadata.get('Name')), str(features.version_module('freetype2')))

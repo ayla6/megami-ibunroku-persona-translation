@@ -6,6 +6,7 @@ Expensive PNG mapping and MES encoding happen here, never in the patcher.
 from __future__ import annotations
 import argparse
 import csv
+import functools
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
@@ -22,6 +23,7 @@ import pngpage
 import mescodec
 import mes_encode
 import battlesheet
+import btlpack
 import mods
 import build_step_cache as cache
 from format_edits import mes_table, SECTOR
@@ -81,7 +83,9 @@ def rules(mod: mods.Mod, art: Path | None = None) -> list[ImageRule]:
     return result
 
 
+@functools.lru_cache(maxsize=4)
 def battle_table(data: bytes, sectors: int) -> tuple[int, ...]:
+    """The battle sprite member table, found by its shape (a byte scan: kept per file content)."""
     found = []
     for at in range(0,len(data)-43,2):
         values = struct.unpack_from('<22H',data,at)
@@ -332,6 +336,22 @@ def restore(selected_mods: list[mods.Mod] | None = None) -> None:
         write_changed(dest,bytes(data))
 
 
+def packed_lower(sheet: battlesheet.Sheet) -> bytes:
+    """The mark page's lower half through btlpack's optimal encoder, cached by
+    the half's content and the encoder's source: every build places the same
+    art on the same retail half, and the encoder takes seconds."""
+    key=hashlib.sha1(sheet.lower+Path(btlpack.__file__).read_bytes()).hexdigest()
+    path=BUILD/'step_cache/images/battle-mark'/f'{key}.bin'
+    if path.is_file():
+        return path.read_bytes()
+    packed=btlpack.encode(sheet.lower)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_suffix('.tmp')
+    tmp.write_bytes(packed)
+    tmp.replace(path)
+    return packed
+
+
 def build_images(mod: mods.Mod, art: Path | None = None) -> None:
     selected=rules(mod,art);grouped: dict[str,list[ImageRule]]={}
     for rule in selected: grouped.setdefault(rule.file,[]).append(rule)
@@ -352,7 +372,8 @@ def build_images(mod: mods.Mod, art: Path | None = None) -> None:
             if not dest.is_file() or cache._digest(cached) != cache._digest(dest):
                 cache.clone(cached,dest)
         elif group[0].format=='battle-mark':
-            current=battlesheet.write(current,mark_sheet(current,group))
+            sheet=mark_sheet(current,group)
+            current=battlesheet.write(current,sheet,packed_lower(sheet))
             write_changed(dest,current)
         else:
             for rule in group:

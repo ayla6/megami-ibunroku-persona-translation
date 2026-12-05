@@ -1,4 +1,10 @@
-"""Reuse file hashes across build processes only while full stat identity matches."""
+"""Reuse file hashes across build processes only while full stat identity matches.
+
+Records are keyed by the file itself (device and inode), not by its path: the
+variant cache and the release snapshots hard-link one immutable blob into
+many trees, and a table keyed by path grew a row per link (85k rows for under
+a thousand blobs) that every hashing process loaded and rewrote. The path
+column is the last name the file was hashed under, for reading the table."""
 from __future__ import annotations
 
 import atexit
@@ -11,7 +17,7 @@ from dataclasses import dataclass
 from typing import Final
 
 CACHE: Final = Path(__file__).resolve().parents[2] / 'build/step_cache/file-digests.tsv'
-FIELDS: Final = ('path', 'device', 'inode', 'size', 'mtime_ns', 'ctime_ns', 'sha1')
+FIELDS: Final = ('device', 'inode', 'size', 'mtime_ns', 'ctime_ns', 'sha1', 'path')
 
 
 @dataclass(frozen=True)
@@ -22,13 +28,14 @@ class Record:
     mtime_ns: int
     ctime_ns: int
     sha1: str
+    path: str
 
 
-_records: dict[str, Record] | None = None
+_records: dict[tuple[int, int], Record] | None = None
 _dirty = False
 
 
-def records() -> dict[str, Record]:
+def records() -> dict[tuple[int, int], Record]:
     global _records
     if _records is None:
         _records = {}
@@ -40,7 +47,8 @@ def records() -> dict[str, Record]:
                 for row in reader:
                     value = row['sha1']
                     if len(value) == 40 and all(c in '0123456789abcdef' for c in value):
-                        _records[row['path']] = Record(*(int(row[k]) for k in FIELDS[1:-1]), value)
+                        record = Record(*(int(row[k]) for k in FIELDS[:5]), value, row['path'])
+                        _records[(record.device, record.inode)] = record
         except (OSError, ValueError, KeyError, TypeError):
             _records.clear()
     return _records
@@ -55,7 +63,7 @@ def digest(path: Path) -> str:
     global _dirty
     path = path.resolve()
     stamp = signature(path)
-    old = records().get(str(path))
+    old = records().get(stamp[:2])
     if old and (old.device, old.inode, old.size, old.mtime_ns, old.ctime_ns) == stamp:
         return old.sha1
     value = hashlib.sha1()
@@ -65,7 +73,7 @@ def digest(path: Path) -> str:
     if signature(path) != stamp:
         raise RuntimeError(f'file changed while hashing: {path}')
     result = value.hexdigest()
-    records()[str(path)] = Record(*stamp, result)
+    records()[stamp[:2]] = Record(*stamp, result, str(path))
     _dirty = True
     return result
 
@@ -78,9 +86,9 @@ def flush() -> None:
     with tempfile.NamedTemporaryFile(mode='w', dir=CACHE.parent, delete=False, newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(FIELDS)
-        for path, record in sorted(records().items()):
-            writer.writerow((path, record.device, record.inode, record.size,
-                             record.mtime_ns, record.ctime_ns, record.sha1))
+        for _key, record in sorted(records().items()):
+            writer.writerow((record.device, record.inode, record.size,
+                             record.mtime_ns, record.ctime_ns, record.sha1, record.path))
         temporary = out.name
     os.replace(temporary, CACHE)
     _dirty = False

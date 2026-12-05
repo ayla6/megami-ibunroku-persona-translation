@@ -337,7 +337,15 @@ class Source:
 def tree(directory: str, source: Source) -> dict[DiscPath, str]:
     """{DISC/PATH: local path} of the disc files a build tree holds."""
     out: dict[DiscPath, str] = {}
-    for r, _dirs, files in os.walk(directory):
+    # Descend only into the disc's own folders: build/ also holds the step
+    # caches and release trees, hundreds of thousands of files that grow
+    # with every release run.
+    folders = {'/'.join(key.split('/')[:n]) for key in source.entries
+               for n in range(1, key.count('/') + 1)}
+    for r, dirs, files in os.walk(directory):
+        rel = os.path.relpath(r, directory).replace(os.sep, '/').upper()
+        prefix = '' if rel == '.' else rel + '/'
+        dirs[:] = [d for d in dirs if (prefix + d).upper() in folders]
         for f in files:
             local = os.path.join(r, f)
             key = os.path.relpath(local, directory).replace(os.sep, '/').upper()

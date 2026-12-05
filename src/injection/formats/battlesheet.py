@@ -138,10 +138,14 @@ def _lower_room(chunk: bytes) -> tuple[int, int]:
     return (upper + btlpack.decode(chunk, upper)[1] + 3) & ~3, p[AFTER] - LOAD
 
 
-def write(data: bytes, sheet: Sheet) -> bytes:
+def write(data: bytes, sheet: Sheet, packed_lower: bytes | None = None) -> bytes:
     """Every chunk with `sheet`'s lower half packed in place of its item 7;
-    item 6 is left as it stands."""
-    lower = btlpack.encode(sheet.lower)
+    item 6 is left as it stands. `packed_lower` is that half already packed
+    (a caller's cache of the optimal encoder, which takes seconds); it must
+    unpack to the half."""
+    lower = btlpack.encode(sheet.lower) if packed_lower is None else packed_lower
+    if packed_lower is not None and btlpack.decode(packed_lower)[0] != sheet.lower:
+        raise ValueError('the packed lower half does not unpack to the sheet\'s')
     out = bytearray(data)
     for a, b in chunks(data):
         first, end = _lower_room(data[a:b])
