@@ -28,6 +28,12 @@ PSX_DIR = ROOT / 'data' / 'psx'
 PSX_REV1_DIR = ROOT / 'data' / 'psx_rev1'
 PSP_DIRS = {'jp': ROOT / 'data' / 'psp_jp', 'us': ROOT / 'data' / 'psp_us'}
 PSX_EXTRACT = ROOT / 'src' / 'extraction' / 'psx' / 'extract.py'
+# The release's layer that turns a Rev 1 disc into the Rev 0 disc the
+# translation patches (tools/build_rev1_patch.py). It is built from the two
+# retail discs, so it is the same file every time: the tree holds it, and
+# the release build copies it in.
+REV1_LAYER = 'rev1-to-rev0.p1mod'
+REV1_LAYER_SOURCE = ROOT / 'src' / 'patches' / REV1_LAYER
 
 ISO_SECTOR = 2048
 PSX_REQUIRED = (

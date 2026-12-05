@@ -37,6 +37,18 @@ build_to also takes an in-memory {DISC/PATH: bytes} map in place of the
 directory (modpack.py applies patch layers through it); either way files are
 visited in path order. webpatcher/modpack.js is this layout in JavaScript.
 
+A layer may carry a DISC LAYOUT (modpack.DiscLayout): the place every file of
+the target disc has, the game's own name table, and the sectors the target's
+layout occupies (volume descriptor, path tables, directory records). Building
+on such a layer's disc first CONFORMS the source image to that layout - every
+file is moved to its place and the layout's sectors are written - and then
+lays the build's own files out on it. That is how a Rev 1 disc becomes the
+Rev 0 disc: the two pressings lay the same files out differently, so no
+in-place byte edit can turn one into the other. Conforming copies a file the
+build does not write sector for sector from the source and restamps each
+sector's address, which is what a moved file needs: EDC/ECC cover the
+subheader and data, and a Form 1 address is not part of either.
+
 Usage: python tools/build_disc.py <original.bin> <out.bin> [build_dir] [placement]
 """
 import hashlib
@@ -53,6 +65,10 @@ import toolbelt  # noqa: E402
 SUB_DATA = b"\x00\x00\x08\x00"
 SUB_LAST = b"\x00\x00\x89\x00"   # data | EOR | EOF
 POSTGAP = 150
+COPY_CHUNK = 256                 # sectors moved in one read/write when conforming
+# The files that ARE the layout: a layer never carries them, the builder
+# derives them from where it places the files (see modpack.LAYOUT_FILES).
+TABLE_FILES = frozenset({"FNAME.DAT", "FSECT.DAT", "FSIZE.DAT"})
 
 # CdInit's path-table cache uses 44-byte entries beginning at 0x80056A18.
 # Use the lower base also used by the 1-based lookup as a conservative bound.
@@ -85,8 +101,8 @@ def check_path_cache(disc, pvd):
 
 
 class Disc:
-    def __init__(self, path):
-        self.f = open(path, "r+b")
+    def __init__(self, path, mode="r+b"):
+        self.f = open(path, mode)
         self.f.seek(0, 2)
         self.sectors = self.f.tell() // SECTOR
         self.pending = {}
@@ -145,6 +161,16 @@ class Disc:
         self.f.seek(lba * SECTOR)
         self.f.write(s)
         self.sectors = max(self.sectors, lba + 1)
+
+    def write_sectors(self, lba, data):
+        """Write whole raw sectors as given, EDC/ECC included: the sectors a
+        layout owns, and the source's own sectors a conform moved."""
+        self.f.seek(lba * SECTOR)
+        self.f.write(data)
+        self.sectors = max(self.sectors, lba + len(data) // SECTOR)
+
+    def write_sector(self, lba, sector):
+        self.write_sectors(lba, sector)
 
     def walk(self, lba, size, prefix=""):
         """Yield (path, extent_lba, size, record_lba, record_offset) for files."""
@@ -280,16 +306,93 @@ def tree_files(build, entries):
         yield disc_path, bytes(data)
 
 
-def build_to(src, out, build, placement=None):
+def layout_tables(layout) -> dict[str, bytes]:
+    """FSECT.DAT and FSIZE.DAT as the layout's places and its name order give
+    them: the game finds a file by name in FNAME.DAT and reads its extent and
+    whole-sector length from the two tables, so the layout derives both."""
+    names = [name.decode("ascii") for name in layout.names.split(b"\0") if name]
+    fsect = bytearray()
+    fsize = bytearray()
+    for name in names:
+        path = name.replace("\\", "/").lstrip("/").upper()
+        if path.endswith(";1"):
+            path = path[:-2]
+        place = layout.files.get(path)
+        if place is None:
+            raise ValueError(f"the name table holds {name!r}, "
+                             f"which the layout does not place")
+        fsect += struct.pack("<I", place.extent)
+        fsize += struct.pack("<I", -(-place.size // 2048) * 2048)
+    return {"FSECT.DAT": bytes(fsect), "FSIZE.DAT": bytes(fsize)}
+
+
+def conform(disc, src, layout, base) -> None:
+    """Turn the cloned `src` image into the disc `layout` describes.
+
+    A file the build does not write is copied from the source's own extent,
+    sector for sector, with its address restamped to where the layout puts it
+    (EDC/ECC cover the subheader and the data, never the address). A file
+    `base` holds is written from there: it is the result of the layers that
+    brought the layout (the conversion's own files), and the build lays the
+    rest out on top of it. The sectors the layout owns - volume descriptor,
+    path tables, directory records - are written as the target disc has them,
+    and the game's file tables are derived from the places."""
+    source = Disc(src, "rb")
+    try:
+        pvd = source.user(16)
+        root_lba, = struct.unpack_from("<I", pvd, 156 + 2)
+        root_size, = struct.unpack_from("<I", pvd, 156 + 10)
+        origin = {path.upper(): (ext, size)
+                  for path, ext, size, _rl, _ro in source.walk(root_lba, root_size)}
+        for lba in sorted(layout.sectors):
+            disc.write_sector(lba, layout.sectors[lba])
+        for path in sorted(layout.files):
+            if path in TABLE_FILES:
+                continue
+            place = layout.files[path]
+            if path in base:
+                data = base[path]
+                if is_raw_file(path, data):
+                    disc.write_raw(place.extent, data)
+                else:
+                    disc.write_file(place.extent, data)
+                continue
+            ext, size = origin[path]
+            if size != place.size:
+                raise ValueError(f"{path}: the source holds {size} bytes, "
+                                 f"the layout {place.size}")
+            if ext == place.extent:
+                continue          # the sectors are already the ones we want
+            sectors = -(-place.size // 2048)
+            for start in range(0, sectors, COPY_CHUNK):
+                count = min(COPY_CHUNK, sectors - start)
+                source.f.seek((ext + start) * SECTOR)
+                blob = bytearray(source.f.read(count * SECTOR))
+                for n in range(count):
+                    at = n * SECTOR + 12
+                    blob[at:at + 3] = msf(place.extent + start + n)
+                disc.write_sectors(place.extent + start, bytes(blob))
+        tables = layout_tables(layout)
+        for name, table in (("FNAME.DAT", layout.names), *tables.items()):
+            disc.write_file(layout.files[name].extent, table)
+    finally:
+        source.f.close()
+
+
+def build_to(src, out, build, placement=None, layout=None, base=None):
     """Construct and flush the complete image at a private temporary path.
 
     `src` need not be the retail disc: a variant may be built on top of an
     already-built less-patched image. Cloning lets the filesystem share the
     unchanged sectors, so only the bytes this variant actually rewrites are
-    copied or allocated."""
+    copied or allocated. A layer that carries a disc layout (`layout`) first
+    CONFORMS the clone to it, writing `base` - the content that layer leaves -
+    for the files it edits."""
     clone_file(src, out)
     disc = Disc(out)
     try:
+        if layout is not None:
+            conform(disc, src, layout, base or {})
         pvd = bytearray(disc.user(16))
         check_path_cache(disc, pvd)
         volume = struct.unpack_from("<I", pvd, 80)[0]

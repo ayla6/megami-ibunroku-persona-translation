@@ -101,9 +101,11 @@ like that.
 ## Building
 
 If you want to build it from zero you will need the three discs. If you want to
-use the already generated translations, you only need revision 0 of *Megami
-Ibunroku Persona*. Put the images anywhere under `data/discs/` (any file name);
-the build recognizes them by their contents and extracts what it needs, or run
+use the already generated translations, you only need *Megami Ibunroku Persona*
+- revision 0 for a build here, and either revision through the web patcher,
+which converts a Rev 1 disc to Rev 0 first. Put the images anywhere under
+`data/discs/` (any file name); the build recognizes them by their contents
+and extracts what it needs, or run
 `python tools/prepare_data.py` to extract everything ahead of time.
 [DEVELOPMENT.md](DEVELOPMENT.md) has the build commands, the required files and
 the pipeline; [docs/](docs/README.md) is the map to the rest of the

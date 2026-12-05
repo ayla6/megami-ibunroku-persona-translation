@@ -484,10 +484,13 @@ class ProductionWithoutVerification(unittest.TestCase):
             runs = stack.enter_context(unittest.mock.patch.object(release, 'run_variants', side_effect=native))
             release.build_release(str(image), str(output))
             self.assertEqual(set(p.name for p in output.glob('*.p1mod')),
-                             set(release.release_file_names()))
+                             set(release.release_file_names())
+                             | {release.disc_data.REV1_LAYER})
+            self.assertTrue((output / release.disc_data.REV1_LAYER).is_file())
             rows = release.read_manifest(output/release.MANIFEST)
             self.assertTrue(rows)
             self.assertEqual({r['state'] for r in rows.values()}, {'untested'})
+            self.assertNotIn(release.disc_data.REV1_LAYER, rows)
             comparisons.assert_not_called()
             browser.assert_not_called()
             self.assertNotIn('all', names)
@@ -499,3 +502,71 @@ class ProductionWithoutVerification(unittest.TestCase):
             count = runs.call_count
             release.build_release(str(image), str(output))
             self.assertEqual(runs.call_count, count, 'complete untested production was rebuilt')
+
+
+class LayerFromDiscs(unittest.TestCase):
+    """The Rev 1 -> Rev 0 conversion (tools/build_rev1_patch.py): every file
+    the first disc holds is compared, layout tables are the applier's, and a
+    file only the second disc has is refused."""
+
+    class Source:
+        def __init__(self, files):
+            self.files = files
+            self.entries = {path: (0, len(data)) for path, data in files.items()}
+
+        def read(self, path, raw=False):
+            return self.files[path]
+
+    def test_only_the_files_that_differ_are_written(self):
+        before = self.Source({'A.BIN': b'old!', 'B.BIN': b'same',
+                              'FNAME.DAT': b'x'})
+        after = self.Source({'A.BIN': b'new!', 'B.BIN': b'same',
+                             'FNAME.DAT': b'y'})
+        layer = modpack.layer_from_discs('rev1-to-rev0', before, after,
+                                         check_source=True)
+        self.assertEqual([edit.path for edit in layer.files], ['A.BIN'])
+        edit = layer.files[0]
+        self.assertEqual((edit.before, edit.length), (4, 4))
+        self.assertEqual(edit.source, hashlib.sha1(b'old!').hexdigest())
+        self.assertEqual(edit.spans, [modpack.Span(0, b'new')])
+
+    def test_a_file_only_the_second_disc_has_is_refused(self):
+        before = self.Source({'A.BIN': b'old'})
+        after = self.Source({'A.BIN': b'old', 'NEW.BIN': b'new'})
+        with self.assertRaisesRegex(ValueError, 'NEW.BIN is not on the disc'):
+            modpack.layer_from_discs('rev1-to-rev0', before, after)
+
+    def test_disc_layout_records_places_names_and_layout_owned_sectors(self):
+        class Disc:
+            def __init__(self, sectors):
+                self.sectors = len(sectors)
+                self.data = list(sectors)
+
+            def raw(self, lba):
+                return self.data[lba]
+
+        class Source:
+            def __init__(self, entries, names, sectors):
+                self.entries = entries
+                self.files = {'FNAME.DAT': names}
+                self.disc = Disc(sectors)
+
+            def read(self, path, raw=False):
+                return self.files[path]
+
+        empty = bytes(2352)
+        before_sectors = [empty] * 26
+        before_sectors[24] = b'\x02' * 2352          # identical in both: no edit
+        before = Source({'A.BIN': (10, 2048), 'FNAME.DAT': (20, 8)},
+                        b'/A.BIN;1', before_sectors)
+        after_sectors = [empty] * 26
+        after_sectors[16] = b'\x01' * 2352          # a PVD no file covers
+        after_sectors[24] = b'\x02' * 2352
+        after = Source({'A.BIN': (12, 2048), 'FNAME.DAT': (22, 8)},
+                       b'/A.BIN;2', after_sectors)
+        layout = modpack.disc_layout(before, after)
+        self.assertEqual(layout.files, {
+            'A.BIN': modpack.Placement('A.BIN', 12, 2048),
+            'FNAME.DAT': modpack.Placement('FNAME.DAT', 22, 8)})
+        self.assertEqual(layout.names, b'/A.BIN;2')
+        self.assertEqual(layout.sectors, {16: b'\x01' * 2352})

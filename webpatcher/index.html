@@ -105,7 +105,7 @@
 
 <fieldset>
   <legend>Source disc</legend>
-  <p>It needs to a .bin or, just for the PPF patching, .chd (LZMA) of Megami Ibunroku Persona, not an iso or Revelations. Only Rev 0 works.</p>
+  <p>It needs to be a .bin, or a .chd (LZMA) just for PPF building, of Megami Ibunroku Persona - not an iso or Revelations. Rev 0 is the disc the patches are built on. A Rev 1 disc is converted to Rev 0 first: Build disc patches it in one go, and Build PPF writes the converted disc (no mods, plain name) and then the PPF that patches it. A Rev 1 .chd is not supported, so use its .bin.</p>
   <hr class="split">
   <p id="folder-line" hidden>Disc folder: <span id="folder-name"></span>
   <button id="change-folder" type="button">Choose folder</button></p>
@@ -137,6 +137,7 @@
 <legend><button id="build-ppf" disabled>Build PPF</button> <button id="apply" disabled>Build disc</button></legend>
 
 <p>You can build a PPF patch instead of applying it fully to the original Rev 0 disc, so that you don't have to continously replace one file.<br>
+A Rev 1 disc is converted to Rev 0 first: its PPF patches the converted disc, so that is handed over with it.<br>
 Enable it on DuckStation by going Settings -&gt; Console -&gt; CD-ROM Emulation -&gt; Apply Image Patches!</p>
 <div id="status"></div>
 <div id="results"></div>

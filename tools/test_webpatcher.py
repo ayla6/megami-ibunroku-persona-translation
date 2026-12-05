@@ -82,6 +82,46 @@ class DiscStreamComparison(unittest.TestCase):
                     self.assertEqual(expected.stat().st_mtime_ns, stamp)
 
 
+class OutputNameTest(unittest.TestCase):
+    def test_a_converted_disc_does_not_keep_the_source_revision(self):
+        app = (ROOT / 'webpatcher' / 'app.js').read_text(encoding='utf-8')
+        start = app.index('const stem = ')
+        end = app.index('/* What a result holds', start)
+        script = app[start:end] + """
+const assert = require('assert');
+// a Rev 1 source becomes the Rev 0 disc, so the marker must not come along
+assert.equal(outputStem('Megami Ibunroku - Persona - Be Your True Mind (Japan) (Rev 1).bin'),
+             'Megami Ibunroku - Persona - Be Your True Mind (Japan)');
+assert.equal(outputStem('Game (Revision 2).bin'), 'Game');
+assert.equal(outputStem('Game [Rev 1].bin'), 'Game');
+// names without a revision are the disc's own, and a name that is only a
+// revision marker keeps it rather than becoming empty
+assert.equal(outputStem('Game (Japan).bin'), 'Game (Japan)');
+assert.equal(outputStem('(Rev 1).bin'), '(Rev 1)');
+// the converted disc is the Rev 0 one, plain: no marker, no "(Modded)"...
+assert.equal(convertedDiscName('Megami Ibunroku - Persona - Be Your True Mind (Japan) (Rev 1).bin'),
+             'Megami Ibunroku - Persona - Be Your True Mind (Japan)');
+// ...and it is never written over the disc it was converted from
+assert.equal(convertedDiscName('Game (Japan).bin'), 'Game (Japan) (Rev 0)');
+"""
+        subprocess.run(['node', '-e', script], check=True, cwd=ROOT,
+                       capture_output=True, text=True)
+
+
+@unittest.skipIf(shutil.which('node') is None, 'node not installed')
+class Rev1PpfTest(unittest.TestCase):
+    """A Rev 1 disc asked for a PPF: converting it makes the file longer, so
+    the page writes the converted Rev 0 disc (plain name, plain cue) and
+    builds the PPF against it. The page runs in node with the folder and the
+    worker stubbed; the harness is tools/tests/webpatcher_rev1_ppf.js."""
+
+    def test_the_ppf_is_built_from_the_converted_disc_not_a_modded_one(self):
+        done = subprocess.run(['node', str(ROOT / 'tools/tests/webpatcher_rev1_ppf.js'),
+                               str(ROOT / 'webpatcher/app.js')],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 class FeatureWordingTest(unittest.TestCase):
     """Mod wording lives in each mod's src/mods/<mod>/mod.tsv (mods.py reads
     it; the release README, the layers and the generated webpatcher
@@ -118,7 +158,8 @@ class FeatureWordingTest(unittest.TestCase):
                          **({'integrates': [{'with': i.other, 'text': i.text}
                                             for i in mod.integrates]} if mod.integrates else {}),
                          **({'ranges': [{'key': r.key, 'minimum': r.minimum, 'maximum': r.maximum,
-                                        'step': r.step, 'default': r.default, 'name': r.name}
+                                        'step': r.step, 'default': r.default, 'name': r.name,
+                                        **({'follows': r.follows} if r.follows else {})}
                                        for r in mod.ranges]} if mod.ranges else {}),
                          **({'choices': [{'token': c.token, 'group': c.group, 'name': c.name,
                                           'description': c.description}
@@ -127,6 +168,20 @@ class FeatureWordingTest(unittest.TestCase):
         # always-on components first, then by name
         self.assertEqual(list(features), [mod.label for mod in sorted(
             shown, key=lambda mod: (not mod.always, mod.name.lower()))])
+
+    def test_generated_features_carry_the_conversion_layer_hash(self):
+        import hashlib
+        import disc_data
+        import generate_features
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = generate_features.generate(target=Path(tmp) / 'features.js')
+            generated = target.read_text(encoding='utf-8')
+        payload = generated.split('globalThis.CONVERSION = ', 1)[1]
+        conversion = json.loads(payload.split(';\n', 1)[0])
+        self.assertEqual(conversion, {
+            'layer': disc_data.REV1_LAYER,
+            'sha1': hashlib.sha1(disc_data.REV1_LAYER_SOURCE.read_bytes()).hexdigest()})
 
 
 READER = r"""
@@ -138,10 +193,16 @@ try {
   const files = list => list.map(f => ({
     path: f.path, raw: f.raw, before: f.before, length: f.length, source: f.source,
     spans: f.spans.map(s => [s.offset, Buffer.from(s.bytes).toString('hex')])}));
+  const layout = pack.layout && {
+    files: [...pack.layout.files].map(([path, [extent, size]]) => [path, extent, size]),
+    names: Buffer.from(pack.layout.names).toString('hex'),
+    sectors: [...pack.layout.sectors].map(([lba, bytes]) => [lba, Buffer.from(bytes).toString('hex')]),
+  };
   console.log(JSON.stringify({
     name: pack.name, author: pack.author, choices: pack.choices.map(c => [c.token, c.name]),
     requires: pack.requires,
     parts: pack.parts.map(p => ({when: p.when, files: files(p.files)})),
+    layout,
     picked: JSON.parse(process.argv[3]).map(sel => MODPACK.selected([pack], sel).map(l => l.name))}));
 } catch (err) { console.error(err.message); process.exit(1); }
 """
@@ -172,9 +233,9 @@ class LayerFormatTest(unittest.TestCase):
         ], 'Test', 'about it', author='Example creator', requires=['base'],
             choices=[('font=large', 'Large'), ('font=small', 'Small'), ('extra', 'Extra')])
 
-    def read_js(self, path):
+    def read_js(self, path, selections=SELECTIONS):
         done = subprocess.run(['node', '-e', READER, str(ROOT / 'webpatcher' / 'modpack.js'),
-                               str(path), json.dumps(SELECTIONS)], capture_output=True, text=True)
+                               str(path), json.dumps(selections)], capture_output=True, text=True)
         return done
 
     def test_python_and_browser_read_the_same_layer(self):
@@ -202,7 +263,33 @@ class LayerFormatTest(unittest.TestCase):
                 {'path': f.path, 'raw': f.raw, 'before': f.before, 'length': f.length,
                  'source': f.source, 'spans': [[s.offset, s.data.hex()] for s in f.spans]}
                 for f in part.files]} for part in self.layer().parts],
+            'layout': None,
             'picked': picked})
+
+    def test_a_layout_layer_reads_the_same_everywhere(self):
+        import modpack
+        import persona_patch
+        names = b'/A.BIN;1\0/FNAME.DAT;1\0'
+        layout = modpack.DiscLayout(
+            {'A.BIN': modpack.Placement('A.BIN', 40, 4),
+             'FNAME.DAT': modpack.Placement('FNAME.DAT', 41, len(names))},
+            names, {16: bytes(range(12)) * 196, 41: bytes(2352)})
+        pack = modpack.Pack('test', [modpack.Part('', [])], layout=layout)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'test.p1mod'
+            modpack.write_layer(str(path), pack)
+            self.assertEqual(modpack.read_layer(str(path)), pack)
+            self.assertEqual(persona_patch.parse_layer(path.read_bytes())['layout'],
+                             {'files': {place.path: (place.extent, place.size)
+                                        for place in layout.files.values()},
+                              'names': names, 'sectors': layout.sectors})
+            done = self.read_js(path, [{}])
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads(done.stdout)['layout'], {
+                'files': sorted([place.path, place.extent, place.size]
+                                for place in layout.files.values()),
+                'names': names.hex(),
+                'sectors': sorted([[lba, blob.hex()] for lba, blob in layout.sectors.items()])})
 
     def test_only_current_format_is_accepted_by_all_readers(self):
         import modpack

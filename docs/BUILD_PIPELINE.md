@@ -215,7 +215,14 @@ The configured layer carries input checks for its baseline files.
 `python tools/build_patches.py` produces a complete release in
 `dist/patches/` (`--output` chooses another directory): P1MOD layers
 (see [MOD_ENGINE.md](MOD_ENGINE.md) for the format), a `manifest.tsv` and a
-generated `README.txt`. Only the original Rev 0 disc is patched.
+generated `README.txt`. The layers are built on the original Rev 0 disc. A
+Rev 1 disc is converted to Rev 0 first by `rev1-to-rev0.p1mod`: it is made
+once from the two retail discs by `python tools/build_rev1_patch.py`
+(`--check` re-verifies it, byte for byte, through every applier) and committed
+in `src/patches/`, and the release copies it in. The conversion carries the
+Rev 0 layout as well as the files that differ, so the converted disc is the
+retail Rev 0 disc exactly. It is not a mod, so `manifest.tsv` has no row for
+it; the web patcher fetches it by name.
 
 - `base.p1mod`: retail to the language-neutral base.
 - `latin-alphabet.p1mod`: base to the alphabet engines, fonts and name entry.
@@ -305,13 +312,17 @@ Build and deployment -> Source -> GitHub Actions; the project site is
 
 `webpatcher/` is a static page that applies a release in the browser. The
 disc is recognised from the manifest (a `.bin` by its size, a CHD by its
-header's raw SHA-1; a Rev 1 disc is named and refused), the selected layers
-are merged and laid out by `webpatcher/modpack.js`, and the result is either
-the patched disc (a Blob of slices of the player's file with the changed
-sectors in between) or a PPF of the changed sectors. Every layer's SHA-1
-is checked against the manifest, and the base layer checks every file it
-changes. The page also generates a correct single-track `.cue` for the
-patched image, and names the download from the release
+header's raw SHA-1). A Rev 1 `.bin` is converted to Rev 0 first by
+`rev1-to-rev0.p1mod`: the conversion carries the Rev 0 layout, so the result
+is the retail Rev 0 disc byte for byte. Build disc patches it in one pass, and
+Build PPF writes the un-modded converted disc and then the PPF that patches
+it. A Rev 1 `.chd` is refused. The selected layers are merged and laid out by
+`webpatcher/modpack.js`, and the result is either the patched disc (a Blob of
+slices of the player's file with the changed sectors in between) or a PPF of
+the changed sectors. Every mod layer's SHA-1 is checked against the manifest,
+and the base layer checks every file it changes. The page also generates a
+correct single-track `.cue` for the patched image, and names the download from
+the release
 (`Persona-TL-2026-11-10.bin`, `Persona-TL-2026-11-10-2-saves-mark.bin`,
 ...) instead of reusing the file name the user picked. See
 `webpatcher/README.md` for the details and for hosting.

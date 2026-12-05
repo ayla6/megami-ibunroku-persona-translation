@@ -121,7 +121,8 @@
 
   /* {name, title, description, version, commit, requires: [label], choices:
    *  [{token, name}], twins, parts: [{when, files: [{path, raw, before, length,
-   *  source, spans: [{offset, bytes}]}]}]} */
+   *  source, spans: [{offset, bytes}]}]}], layout: {files: Map(path -> [extent,
+   *  size]), names: bytes, sectors: Map(lba -> bytes)} | null} */
   function parseLayer(blob) {
     const magic = new TextEncoder().encode(MAGIC);
     const prefix = new TextDecoder().decode(blob.subarray(0, magic.length));
@@ -176,11 +177,35 @@
     const twins = [];
     let current = null;
     let pos = 0;
+    let converting = false;
+    const places = new Map();
+    let names = null;
+    const sectors = new Map();
     for (const line of text.decode(both.subarray(0, runsSize)).split('\n')) {
       if (!line) continue;
       const [kind, path, a, b] = line.split('\t');
       if (kind === 'twins') {
         twins.push(line.split('\t').slice(1));
+        continue;
+      }
+      if (kind === 'layout') {
+        converting = true;
+        continue;
+      }
+      if (kind === 'place') {
+        places.set(path, [Number(a), Number(b)]);
+        continue;
+      }
+      if (kind === 'names') {
+        const n = Number(path);
+        names = payload.subarray(pos, pos + n);
+        pos += n;
+        continue;
+      }
+      if (kind === 'sector') {
+        const n = Number(a);
+        sectors.set(Number(path), payload.subarray(pos, pos + n));
+        pos += n;
         continue;
       }
       if (kind === 'part') {
@@ -206,7 +231,15 @@
       }
     }
     if (pos !== payload.length) throw new Error('P1MOD layer: payload bytes left over');
-    return {name, ...about, requires, choices, parts, twins, ranges};
+    let layout = null;
+    if (converting) {
+      if (!names || !places.size) throw new Error('P1MOD layer: a layout without places or a name table');
+      for (const sector of sectors.values()) {
+        if (sector.length !== SECTOR) throw new Error(`P1MOD layer: a layout sector is not ${SECTOR} bytes`);
+      }
+      layout = {files: places, names, sectors};
+    }
+    return {name, ...about, requires, choices, parts, twins, ranges, layout};
   }
 
   /* `a,b(font=small,x)` -> [[a, []], [b, ['font=small', 'x']]]: a part's
@@ -299,7 +332,9 @@
     }
     const layers = packs.flatMap(pack => pack.parts.filter(part => holds(part.when, chosen))
       .map((part, n) => ({name: pack.name + (part.when ? `[${part.when}]` : ''),
-                          files: parameterFiles(pack, part.files, chosen[pack.name]), twins: n ? [] : pack.twins})));
+                          files: parameterFiles(pack, part.files, chosen[pack.name]),
+                          twins: n ? [] : pack.twins,
+                          layout: n ? null : pack.layout || null})));
     // A range's byte is the player's value whatever a later mod's part wrote
     // there: every setting is written again after all layers, as pure byte
     // edits that never resize a file (modpack.selected).
@@ -447,6 +482,20 @@
     writeEmpty(lba) {
       this.written.set(lba, emptySector(lba));
       this.sectors = Math.max(this.sectors, lba + 1);
+    }
+
+    /* Whole raw sectors as given, EDC/ECC included: the sectors a layout
+     * owns, and the source's own sectors a conform moved. */
+    writeSectors(lba, data) {
+      for (let n = 0; n < data.length / SECTOR; n++) {
+        this.pending.delete(lba + n);
+        this.written.set(lba + n, data.subarray(n * SECTOR, (n + 1) * SECTOR));
+      }
+      this.sectors = Math.max(this.sectors, lba + data.length / SECTOR);
+    }
+
+    writeSector(lba, sector) {
+      this.writeSectors(lba, sector);
     }
 
     writeFile(lba, data) {
@@ -753,7 +802,14 @@
     }
     // the groups of identical files a layer made against this disc carries
     const twins = layers.flatMap(layer => layer.twins || []);
-    return {files, clashes, entries, twins};
+    // the disc a converting layer brings (at most one; the layers after it
+    // apply to the converted disc)
+    const converting = layers.findIndex(layer => layer.layout);
+    if (converting >= 0 && layers.slice(converting + 1).some(layer => layer.layout)) {
+      throw new Error('two layers of one run bring a disc layout');
+    }
+    const layout = converting >= 0 ? layers[converting].layout : null;
+    return {files, clashes, entries, twins, layout};
   }
 
   // --- layout (build_disc.build_to) -------------------------------------------
@@ -814,7 +870,67 @@
   }
 
 
-  async function layout(disc, files, entriesIn, groups = null) {
+  /* The game's name table and the two tables derived from the places
+   * (build_disc.layout_tables): FSECT.DAT holds each file's extent, FSIZE.DAT
+   * its whole-sector length, in FNAME.DAT's order. */
+  function layoutTables(layout) {
+    const names = new TextDecoder('ascii').decode(layout.names).split('\0').filter(n => n);
+    const fsect = new Uint8Array(names.length * 4);
+    const fsize = new Uint8Array(names.length * 4);
+    const fsectView = new DataView(fsect.buffer);
+    const fsizeView = new DataView(fsize.buffer);
+    names.forEach((name, i) => {
+      const path = name.replace(/\\/g, '/').replace(/^\//, '').replace(/;1$/, '').toUpperCase();
+      const place = layout.files.get(path);
+      if (!place) throw new Error(`the name table holds ${name}, which the layout does not place`);
+      fsectView.setUint32(i * 4, place[0], true);
+      fsizeView.setUint32(i * 4, Math.ceil(place[1] / 2048) * 2048, true);
+    });
+    return {fsect, fsize};
+  }
+
+  /* Lay the disc out as a converting layer describes it (build_disc.conform):
+   * the sectors the target's own layout occupies, then every file at its
+   * place - written from `base` (what the conversion's own layers leave) or
+   * copied from the source's extent with its address restamped. */
+  async function conform(disc, layout, base) {
+    const origin = await disc.entries();
+    for (const lba of [...layout.sectors.keys()].sort((a, b) => a - b)) {
+      disc.writeSector(lba, layout.sectors.get(lba));
+    }
+    for (const path of [...layout.files.keys()].sort()) {
+      if (LAYOUT_FILES.has(path)) continue;
+      const [extent, size] = layout.files.get(path);
+      if (base.has(path)) {
+        const data = base.get(path);
+        if (isRawFile(path, data)) disc.writeRaw(extent, data);
+        else disc.writeFile(extent, data);
+        continue;
+      }
+      const [ext, oldSize] = origin.get(path);
+      if (oldSize !== size) {
+        throw new Error(`${path}: the source holds ${oldSize} bytes, the layout ${size}`);
+      }
+      if (ext === extent) continue;         // the sectors are already the ones we want
+      const sectors = Math.ceil(size / 2048);
+      for (let start = 0; start < sectors; start += 256) {
+        const count = Math.min(256, sectors - start);
+        const blob = (await disc.read((ext + start) * SECTOR, count * SECTOR)).slice();
+        for (let n = 0; n < count; n++) blob.set(msf(extent + start + n), n * SECTOR + 12);
+        disc.writeSectors(extent + start, blob);
+      }
+    }
+    const tables = layoutTables(layout);
+    disc.writeFile(layout.files.get('FNAME.DAT')[0], layout.names);
+    disc.writeFile(layout.files.get('FSECT.DAT')[0], tables.fsect);
+    disc.writeFile(layout.files.get('FSIZE.DAT')[0], tables.fsize);
+  }
+
+  async function layout(disc, files, entriesIn, groups = null, baseLayout = null, base = null) {
+    if (baseLayout) {
+      await conform(disc, baseLayout, base || new Map());
+      entriesIn = await disc.entries();
+    }
     const pvd = await disc.user(16);
     const pvdView = new DataView(pvd.buffer);
     let volume = pvdView.getUint32(80, true);

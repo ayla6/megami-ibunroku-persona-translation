@@ -267,11 +267,12 @@ class PublishArchiveTest(unittest.TestCase):
 
     def test_completeness_requires_every_layer_with_its_hash(self):
         import build_patches
+        import disc_data
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
             self.assertFalse(self.publish.release_is_complete(output))
             names = build_patches.release_file_names()
-            for name in names:
+            for name in names + [disc_data.REV1_LAYER]:
                 (output / name).write_bytes(name.encode())
             manifest = output / 'manifest.tsv'
             header = 'layer\tkind\tlabel\tstate\tchoices\tbytes\tsha1\n'
@@ -285,6 +286,11 @@ class PublishArchiveTest(unittest.TestCase):
             manifest.write_text(rows(names[:-1]))   # a mod's layer short
             self.assertFalse(self.publish.release_is_complete(output),
                              'one option layer short is not a release')
+            layer = output / disc_data.REV1_LAYER
+            layer.rename(layer.with_suffix('.away'))
+            self.assertFalse(self.publish.release_is_complete(output),
+                             'a release without the Rev 1 conversion layer')
+            layer.with_suffix('.away').rename(layer)
             manifest.write_text(rows(names, state='building'))
             self.assertFalse(self.publish.release_is_complete(output),
                              'a release still building is never published')

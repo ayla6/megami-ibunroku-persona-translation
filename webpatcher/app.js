@@ -31,9 +31,30 @@ const FEATURES = globalThis.FEATURES || {};
 const RENAMES = globalThis.FEATURE_RENAMES || {};
 const renamed = label => RENAMES[label] || label;
 
-/* Only the Rev 0 disc is patched. A Rev 1 .bin is recognised by its size
- * so the page can say what is wrong instead of just "not the original". */
+/* The two retail discs. A Rev 1 disc is converted to Rev 0 by the release's
+ * conversion layer before anything else applies. The conversion needs more
+ * sectors than a PPF can add, so a Rev 1 PPF is built against the converted
+ * disc, which the run hands over too; a Rev 1 disc built as a disc is
+ * converted and patched in one go. Rev 0 is always preferred when the folder
+ * holds both. A Rev 1 .chd is not supported - only its .bin can be
+ * converted. */
 const REV1_BYTES = 699672960;
+/* That layer is not a mod, so it has no manifest row: features.js carries
+ * its name and SHA-1, generated from the committed file, so nothing is typed
+ * here and a rebuild of the layer cannot drift. */
+const CONVERSION = globalThis.CONVERSION || null;
+const REV1_LAYER = CONVERSION ? CONVERSION.layer : null;
+const REV1_SHA1 = CONVERSION ? CONVERSION.sha1 : null;
+/* What a Rev 1 PPF run says when it hands the files over as downloads: the
+ * PPF cannot carry the conversion (it would have to make the disc longer), so
+ * it patches the converted disc, which is one of the downloads. */
+const REV1_PPF_NOTE = 'A PPF cannot turn the Rev 1 disc into Rev 0 (that would'
+    + ' make the file longer), so the disc was converted to Rev 0 first. The PPF'
+    + ' patches that converted disc, which is in the downloads too - keep it.';
+
+/* The browser's message when the disc a run was given is not the disc a layer
+ * was made from (an older or modified build, say). */
+const SOURCE_MISMATCH = /is not the file the .* layer was made for/;
 
 /* The manifest: one row per layer (layer, kind, label, choices, requires,
  * version, bytes, sha1, ...; the base row also has the original disc's
@@ -134,7 +155,7 @@ const state = {
   source: null,
   fromFolder: false,     // the source was chosen from the disc folder's list
   folder: null,          // the disc folder (File System Access API)
-  rev: null,             // 0 once the disc is recognised as Rev 0, null until checked
+  rev: null,             // 0 or 1 once the disc is recognised, null until checked
   identifying: false,
   identifyRun: 0,
   identifyWork: null,    // promise for the run in flight
@@ -170,16 +191,17 @@ async function loadPatches() {
 /* The release is a few MB and the base layer is used for every disc, so
  * each fetched layer is kept for this visit, and the base starts loading as
  * soon as the page does. A layer is already gzip; the worker checks its
- * SHA-1 against the manifest. */
+ * SHA-1 against the manifest (or, for the Rev 1 conversion, features.js). */
 const layerCache = new Map();  // name -> Promise<Blob>
 
 function loadLayer(name) {
   let file = layerCache.get(name);
   if (!file) {
     // the manifest's hash in the URL: a new release never gets an old
-    // cached copy of a layer that kept its name
+    // cached copy of a layer that kept its name. The Rev 1 conversion has
+    // no row, so features.js's hash of it plays the same part.
     const row = state.rows.find(item => item.layer === name);
-    const checksum = row && row.sha1;
+    const checksum = row ? row.sha1 : name === REV1_LAYER ? REV1_SHA1 : null;
     const version = checksum ? `?sha=${checksum.slice(0, 16)}` : '';
     file = fetch(PATCHES + name + version).then(response => {
       if (!response.ok) throw new Error(`cannot load ${name} (${response.status})`);
@@ -354,15 +376,28 @@ function planLayers(items = selectedLabels()) {
   return {layers: rows.map(row => ({name: row.layer, hash: row.sha1})), selection};
 }
 
-/* `ppf` set: the worker builds a PPF instead of a disc. */
-async function apply(source, ppf, ppfDescription, labels = selectedLabels(), target = null) {
+/* `ppf` set: the worker builds a PPF instead of a disc. `convert` starts
+ * from a Rev 1 disc: its conversion layer is applied first, before the base.
+ * That layer is not a mod - no manifest row, no options - so its name and
+ * hash come from features.js and it is checked like any other layer. `mods`
+ * false applies that layer only: the un-modded Rev 0 disc a Rev 1 PPF is
+ * built against. */
+async function apply(source, ppf, ppfDescription, labels = selectedLabels(), target = null,
+                     convert = false, mods = true) {
   const layers = [];
-  const plan = planLayers(labels);
+  if (convert) {
+    if (!REV1_LAYER) throw new Error('this page is out of date: features.js has'
+        + ' no Rev 1 conversion layer - reload the patcher');
+    status(`Fetching ${REV1_LAYER}`);
+    layers.push({name: REV1_LAYER, hash: REV1_SHA1, own: !REV1_SHA1,
+                 file: await loadLayer(REV1_LAYER)});
+  }
+  const plan = mods ? planLayers(labels) : {layers: [], selection: {}};
   for (const layer of plan.layers) {
     status(`Fetching ${layer.name}`);
     layers.push({...layer, file: await loadLayer(layer.name)});
   }
-  for (const mod of state.ownMods.filter(mod => mod.on)) {
+  for (const mod of (mods ? state.ownMods.filter(mod => mod.on) : [])) {
     for (const need of mod.requires) {
       if (!(need in plan.selection) && !state.ownMods.some(o => o.on && o.name === need)) {
         throw new Error(`${mod.title || mod.name} needs ${displayName(need)}, which this`
@@ -428,6 +463,27 @@ let resultDownloaded = false;
  * its description field and in the manifest beside it. */
 const stem = name => name.replace(/\.[^./\\]*$/, '');
 
+/* The disc a build hands over is always the Rev 0 one - a Rev 1 source is
+ * converted first - so a revision marker in the source's name must not come
+ * along and make the file claim to be a disc it is not. `(Rev 1)`, `[Rev 1]`,
+ * `(Revision 1)` and the like are dropped from the name of the output. */
+function outputStem(name) {
+  const base = stem(name);
+  const without = base.replace(/\s*\((?:rev|revision)\s*\d+\)/gi, '')
+                      .replace(/\s*\[(?:rev|revision)\s*\d+\]/gi, '')
+                      .trim();
+  return without || base;
+}
+
+/* The name of the disc a Rev 1 source is converted into: its own name without
+ * the revision marker, and neither "(Modded)" (nothing is applied to it yet)
+ * nor its source's name (the original disc is never written over - a name
+ * that never said it was Rev 1 gets " (Rev 0)" instead). */
+function convertedDiscName(name) {
+  const plain = outputStem(name);
+  return plain === stem(name) ? plain + ' (Rev 0)' : plain;
+}
+
 /* What a result holds, written beside it (the PPF's note, the disc's cue):
  * the release, then every layer it applies, one per line, with every one
  * of its settings - defaults too, so the note still says what was built
@@ -470,6 +526,12 @@ function cueText(discName, labels) {
   return rems.join('\n') + `\nFILE "${discName.replace(/"/g, '')}" BINARY\n` + CUE_BODY;
 }
 
+/* The cue of the converted disc: nothing is patched into it, so it is the
+ * plain cue src/pipeline/build_disc.py writes, with no REM lines. */
+function plainCue(discName) {
+  return `FILE "${discName.replace(/"/g, '')}" BINARY\n` + CUE_BODY;
+}
+
 /* `done.blob` is the patched disc, `<disc> (Modded).bin` with its cue;
  * `done.ppf` the PPF, named after the disc it patches, with a note of what
  * it holds. */
@@ -488,20 +550,42 @@ function reportPatch(labels, ppf, note = '') {
   } catch (_) { /* Never changes a successful build. */ }
 }
 
+/* A sentence under the downloads. */
+function explanation(text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  return p;
+}
+
+/* What a result holds: the PPF and its note, or the patched disc with its
+ * cue. A Rev 1 PPF run also holds the converted disc and its plain cue, since
+ * that - not the Rev 1 original - is the disc the PPF patches. */
 function showResult(done, info) {
   const files = [];   // [blob, name]
+  // the PPF is named after the disc it patches: the converted Rev 0 disc for
+  // a Rev 1 source, the picked disc otherwise; a built disc keeps the source's
+  // name minus any revision marker (its cue carries the release and settings)
+  const resultName = done.ppf
+      ? stem(info.converted ? info.converted.name : info.sourceName) + '.ppf'
+      : outputStem(info.sourceName) + ' (Modded).bin';
   if (done.ppf) {
-    const ppfName = stem(info.sourceName) + '.ppf';
-    files.push([done.ppf, ppfName]);
-    files.push([ppfNote(info), ppfName + '.txt']);
+    files.push([done.ppf, resultName]);
+    files.push([ppfNote(info), resultName + '.txt']);
   } else {
-    // the release and the settings are in its cue: the name stays the disc's
-    files.push([done.blob, stem(info.sourceName) + ' (Modded).bin']);
+    files.push([done.blob, resultName]);
   }
-  const disc = files.find(([, name]) => name.endsWith('.bin'));
-  if (disc) {
-    files.push([new Blob([cueText(disc[1], info.labels)], {type: 'application/octet-stream'}),
-                stem(disc[1]) + '.cue']);
+  if (info.converted) {
+    // the disc the PPF patches comes with it, after the PPF itself
+    files.push([info.converted.blob, info.converted.name]);
+    files.push([new Blob([plainCue(info.converted.name)],
+                         {type: 'application/octet-stream'}),
+                stem(info.converted.name) + '.cue']);
+  } else {
+    const disc = files.find(([, name]) => name.endsWith('.bin'));
+    if (disc) {
+      files.push([new Blob([cueText(disc[1], info.labels)], {type: 'application/octet-stream'}),
+                  stem(disc[1]) + '.cue']);
+    }
   }
 
   for (const url of resultUrls) URL.revokeObjectURL(url);
@@ -510,14 +594,15 @@ function showResult(done, info) {
   const entry = {at: new Date().toISOString(),
                  release: releaseStamp(state.rows),
                  options: info.labels, kind: done.ppf ? 'ppf' : 'disc',
-                 source: 'Rev 0', file: files[0][1]};
+                 source: info.rev === 1 ? 'Rev 1' : 'Rev 0', file: resultName};
   let recorded = false;
   const record = () => {   // once per result, however it is saved
     if (!recorded) addHistory(entry);
     recorded = true;
   };
   // the disc is the download the leave-page warning protects
-  const tracked = disc ? disc[1] : files[0][1];
+  const disc = files.find(([, name]) => name.endsWith('.bin'));
+  const tracked = disc ? disc[1] : resultName;
   const links = files.map(([blob, name]) => {
     const url = URL.createObjectURL(blob);
     resultUrls.push(url);
@@ -525,6 +610,7 @@ function showResult(done, info) {
     link.querySelector('a').addEventListener('click', record);
     return link;
   });
+  if (info.note) links.push(explanation(info.note));
   $('results').replaceChildren(...links);
   status('Here it is :D');
 }
@@ -569,10 +655,15 @@ async function writeInFolder(folder, files) {
   }
 }
 
-async function ppfIntoFolder(labels) {
+/* Build PPF with a disc from the disc folder (Chrome, Edge): the PPF and its
+ * note are written next to the disc - nothing to download. A PPF this
+ * patcher did not write is never overwritten, and one that already holds
+ * this release and these options is left alone. `source` is the disc the PPF
+ * patches (a Rev 1 source's converted disc), `rev` the revision the player
+ * picked. */
+async function ppfIntoFolder(labels, source = state.source, discName = source.name,
+                            rev = 0) {
   const folder = await writableFolder();
-  const source = state.source;
-  const discName = source.name;
   const ppfName = stem(discName) + '.ppf';
   const noteName = ppfName + '.txt';
   const existing = await fileIn(folder, ppfName);
@@ -591,30 +682,106 @@ async function ppfIntoFolder(labels) {
           .filter(line => line && !line.startsWith(NOTE_CHECK)))) {
       $('results').replaceChildren();
       status(`${ppfName} is already ${stamp} with these options`);
-      return;
+      return {ppfName, already: true};
     }
   }
   const done = await apply(source, true, outputBase(labels), labels);
   await writeInFolder(folder, [[done.ppf, ppfName], [ppfNote({labels}), noteName]]);
   rememberPpfDisc(discName);       // the disc chosen from now on
   addHistory({at: new Date().toISOString(), release: stamp, options: labels,
-              kind: 'ppf', source: 'Rev 0', file: ppfName});
+              kind: 'ppf', source: rev === 1 ? 'Rev 1' : 'Rev 0', file: ppfName});
   $('results').replaceChildren();
   reportPatch(labels, true, previousNote);
-  status(`The PPF was placed alongside the selected disc (${discName}).`);
+  status(`The PPF was placed alongside the disc it patches (${discName}).`);
+  return {ppfName, already: false};
+}
+
+/* Write a Rev 1 disc into the folder as the Rev 0 disc it converts into: the
+ * conversion layer only, nothing patched into it, and the plain cue. A write
+ * that did not finish is removed, not left looking like a disc. */
+async function convertIntoFolder(source, folder, name) {
+  const target = await folder.getFileHandle(name, {create: true});
+  try {
+    await apply(source, false, '', [], target, true, false);
+  } catch (err) {
+    await folder.removeEntry(name).catch(() => {});
+    throw err;
+  }
+  await writeInFolder(folder, [[new Blob([plainCue(name)]), stem(name) + '.cue']]);
+  return target.getFile();
+}
+
+/* A Rev 1 disc asked for a PPF: converting it makes the file longer, which a
+ * PPF cannot do, so the converted Rev 0 disc is written first and the PPF is
+ * built against that disc. Both stay in the folder; a run after this one
+ * finds the converted disc already there and just rebuilds the PPF. */
+async function convertedPpfIntoFolder(labels) {
+  const source = state.source;
+  const folder = await writableFolder();
+  const discName = convertedDiscName(source.name) + '.bin';
+  const cueName = stem(discName) + '.cue';
+  const cue = new Blob([plainCue(discName)]);
+  let converted = await fileIn(folder, discName);
+  let written = false;      // did this run write the converted disc?
+  // A file of that name is the converted disc from an earlier run only if it
+  // is the Rev 0 disc: the layers' source check says so. Anything else there
+  // is the player's own file, and is never written over.
+  const notOurs = () => new Error(`${discName} is already in the disc folder and`
+      + ' is not the Rev 0 disc - move or rename it, and the Rev 1 disc will be'
+      + ' converted into that name');
+  if (!converted) {
+    converted = await convertIntoFolder(source, folder, discName);
+    written = true;
+  } else if (converted.size !== Number(baseRow().source_bytes)) {
+    throw notOurs();
+  } else if (!(await fileIn(folder, cueName))) {
+    await writeInFolder(folder, [[cue, cueName]]);   // the disc is there, its cue is not
+  }
+  let placed;
+  try {
+    placed = await ppfIntoFolder(labels, converted, discName, 1);
+  } catch (err) {
+    if (!written && SOURCE_MISMATCH.test(err.message)) throw notOurs();
+    throw err;
+  }
+  if (!placed.already) {
+    status(written
+      ? `The Rev 1 disc was converted to ${discName}, and ${placed.ppfName}`
+        + ' was placed alongside it.'
+      : `${placed.ppfName} was placed alongside the converted disc (${discName}).`);
+  }
+  if (state.folder) await loadFolder(state.folder);
+}
+
+/* The same without a disc folder: the converted disc, its plain cue and the
+ * PPF are downloads, because the PPF patches the converted disc and nothing
+ * is written next to it. */
+async function convertedPpfDownload(labels) {
+  const source = state.source;
+  const discName = convertedDiscName(source.name) + '.bin';
+  status('Converting the Rev 1 disc to Rev 0');
+  const converted = await apply(source, false, '', [], null, true, false);
+  status('Building the PPF from the converted disc');
+  const disc = new File([converted.blob], discName, {type: 'application/octet-stream'});
+  const done = await apply(disc, true, outputBase(labels), labels);
+  showResult(done, {labels, sourceName: source.name, rev: 1,
+                    converted: {blob: converted.blob, name: discName},
+                    note: REV1_PPF_NOTE});
+  reportPatch(labels, true);
 }
 
 /* Build disc with a disc from the disc folder: `<disc> (Modded).bin` and its
  * cue are written next to it by the worker as it goes, so the disc is never
- * held in memory or in browser storage, and nothing is downloaded. */
-async function discIntoFolder(labels) {
+ * held in memory or in browser storage, and nothing is downloaded. A Rev 1
+ * source is converted first and patched in the same pass. */
+async function discIntoFolder(labels, rev = 0) {
   const folder = await writableFolder();
   const discName = state.source.name;
-  const name = stem(discName) + ' (Modded).bin';
+  const name = outputStem(discName) + ' (Modded).bin';
   if (isChd(state.source)) throw new Error('Build disc needs the .bin, not a CHD');
   const target = await folder.getFileHandle(name, {create: true});
   try {
-    await apply(state.source, false, outputBase(labels), labels, target);
+    await apply(state.source, false, outputBase(labels), labels, target, rev === 1);
   } catch (err) {
     // a disc that did not finish is not left looking like one
     await folder.removeEntry(name).catch(() => {});
@@ -622,7 +789,7 @@ async function discIntoFolder(labels) {
   }
   await writeInFolder(folder, [[new Blob([cueText(name, labels)]), stem(name) + '.cue']]);
   addHistory({at: new Date().toISOString(), release: releaseStamp(state.rows), options: labels,
-              kind: 'disc', source: 'Rev 0', file: name});
+              kind: 'disc', source: rev === 1 ? 'Rev 1' : 'Rev 0', file: name});
   $('results').replaceChildren();
   reportPatch(labels, false);
   status(`${name} was placed alongside the selected disc (${discName}).`);
@@ -715,14 +882,16 @@ async function recheckFolder() {
 }
 
 /* The disc folder (Chrome, Edge) comes first: the page lists the Megami
- * Ibunroku Persona discs in it - a .bin by its size, a .chd by the raw
- * SHA-1 in its 124-byte header, so other games never show up - and picks
- * the one used last. A PPF built from a disc chosen here is saved next to
- * it at once. */
+ * Ibunroku Persona discs in it - a .bin by its size (Rev 0 or Rev 1), a
+ * .chd by the raw SHA-1 in its 124-byte header, so other games never show
+ * up - and picks the one used last. A Rev 1 .chd is not recognised: it
+ * cannot be converted without unpacking the whole disc. A PPF built from a
+ * disc chosen here is saved next to it at once. */
 async function discsIn(folder) {
   const base = baseRow();
-  const sizes = new Map([[Number(base.source_bytes), 0]]);
-  const hashes = new Map(base.source_chd_sha1 ? [[base.source_chd_sha1, 0]] : []);
+  const sizes = new Map([[Number(base.source_bytes), 0], [REV1_BYTES, 1]]);
+  const hashes = new Map();
+  if (base.source_chd_sha1) hashes.set(base.source_chd_sha1, 0);
   const found = [];
   const all = [];              // every .bin and .chd, for the search
   for await (const [name, handle] of folder.entries()) {
@@ -753,8 +922,10 @@ const SEARCH_SHOWN = 200;
 
 function discPicker(all, discs) {
   const revOf = new Map(discs.map(disc => [disc.name, disc.rev]));
+  // recognised discs first, Rev 0 before Rev 1, then by name
+  const rank = file => revOf.has(file.name) ? revOf.get(file.name) : 2;
   const files = all.slice().sort((a, b) =>
-      (revOf.has(b.name) - revOf.has(a.name)) || a.name.localeCompare(b.name));
+      (rank(a) - rank(b)) || a.name.localeCompare(b.name));
   const wrap = document.createElement('div');
   const search = document.createElement('input');
   search.type = 'search';
@@ -767,7 +938,7 @@ function discPicker(all, discs) {
     item.type = 'button';
     item.className = 'file-choice' + (file.name === current ? ' picked' : '');
     item.setAttribute('aria-pressed', file.name === current);
-    item.textContent = file.name + (revOf.has(file.name) ? ' - Rev 0' : '');
+    item.textContent = file.name + (revOf.has(file.name) ? ` - Rev ${revOf.get(file.name)}` : '');
     item.addEventListener('click', async () => setSource(await file.handle.getFile(), true));
     return item;
   };
@@ -832,8 +1003,8 @@ async function loadFolder(folder, fresh = false) {
     return;
   }
   // the best disc here: the one used last, the file picked with the file
-  // input, one that already has a PPF note, a Rev 0 disc (the PPF patches
-  // Rev 0), else the first
+  // input, one that already has a PPF note, a Rev 0 disc (which is what the
+  // patches are built on; a Rev 1 one is converted first), else the first
   const notes = new Set();
   for (const disc of discs) {
     if (await fileIn(folder, stem(disc.name) + '.ppf.txt')) notes.add(disc.name);
@@ -1305,9 +1476,11 @@ function refreshApply() {
 const isChd = file => !!file && /\.chd$/i.test(file.name);
 
 /* Which disc this is, from what the manifest records about the original:
- * a .bin by its size, a CHD by the raw SHA-1 in its header. The base layer
- * checks every file it changes when a run applies it, so a dump of the
- * right size with the wrong contents is refused there. */
+ * a .bin by its size (Rev 0 or Rev 1), a CHD by the raw SHA-1 in its
+ * header. Only a Rev 0 CHD is recognised: a Rev 1 one cannot be converted
+ * without unpacking the whole disc. The base layer checks every file it
+ * changes when a run applies it, so a dump of the right size with the
+ * wrong contents is refused there. */
 async function identify(source) {
   const base = baseRow();
   if (isChd(source)) {
@@ -1315,16 +1488,14 @@ async function identify(source) {
         new Uint8Array(await source.slice(offset, offset + length).arrayBuffer()));
     if (!base.source_chd_sha1 || sha1 === base.source_chd_sha1) return {rev: 0};
     throw new Error("this CHD's disc is not the original Megami Ibunroku Persona"
-        + ' Rev 0 - it may be Rev 1, or a different or modified dump');
+        + ' Rev 0 - it may be Rev 1 (only the Rev 1 .bin can be converted), or a'
+        + ' different or modified dump');
   }
   if (source.size === Number(base.source_bytes)) return {rev: 0};
-  if (source.size === REV1_BYTES) {
-    throw new Error('this is the Rev 1 disc; the patch needs the Rev 0 disc'
-        + ' (the first release of SLPS-00500)');
-  }
+  if (source.size === REV1_BYTES) return {rev: 1};
   throw new Error(`the selected file is ${source.size.toLocaleString()} bytes but the`
-      + ` original disc is ${Number(base.source_bytes).toLocaleString()} bytes - select`
-      + ' the Rev 0 .bin image, not the .cue');
+      + ` original disc is ${Number(base.source_bytes).toLocaleString()} bytes (Rev 0)`
+      + ` or ${REV1_BYTES.toLocaleString()} (Rev 1) - select the .bin image, not the .cue`);
 }
 
 /* Start (or join) the identification run for the current file. Apply awaits
@@ -1348,7 +1519,9 @@ async function maybeIdentify() {
       const found = await identify(source);
       if (run === state.identifyRun) {
         state.rev = found.rev;
-        status('Rev 0 disc detected');
+        status(found.rev === 1
+          ? 'Rev 1 disc detected - it will be converted to Rev 0 first'
+          : 'Rev 0 disc detected');
       }
     } catch (err) {
       if (run === state.identifyRun) {
@@ -1621,17 +1794,26 @@ async function init() {
       // downloading). Wait for that run instead of refusing the click.
       const rev = await ensureRevision();
       if (rev === null) {
-        throw new Error(state.identifyError || 'this is not the Rev 0 disc, so it cannot be patched');
+        throw new Error(state.identifyError || 'this disc is not recognised, so it cannot be patched');
       }
       // Name the download from the selection this run applied, not from
       // whatever the boxes say by the time the worker finishes.
       const labels = selectedLabels();
+      // A Rev 1 disc is converted to Rev 0 first, in every kind of build.
+      const convert = rev === 1;
+      // A PPF cannot carry that conversion (it would lengthen the file), so a
+      // Rev 1 PPF is built against the converted disc, written first.
+      if (ppf && convert) {
+        return state.fromFolder && state.folder
+            ? await convertedPpfIntoFolder(labels)
+            : await convertedPpfDownload(labels);
+      }
       // a disc from the disc folder: the PPF goes next to it, no downloads
       if (ppf && state.fromFolder && state.folder) return await ppfIntoFolder(labels);
       // and the disc too, written straight into the folder
-      if (state.fromFolder && state.folder) return await discIntoFolder(labels);
-      const done = await apply(state.source, ppf, outputBase(labels), labels);
-      showResult(done, {labels, sourceName: state.source.name});
+      if (state.fromFolder && state.folder) return await discIntoFolder(labels, rev);
+      const done = await apply(state.source, ppf, outputBase(labels), labels, null, convert);
+      showResult(done, {labels, sourceName: state.source.name, rev});
       reportPatch(labels, ppf);
     } catch (err) {
       status(err.message, true);

@@ -165,8 +165,10 @@ def run(*cmd, capture=False):
 
 def release_is_complete(directory=None):
     """A complete release has one manifest row per layer: the base and every
-    release mod - each file present and matching its SHA-1. An older
-    manifest without the required layer records is incomplete."""
+    release mod - each file present and matching its SHA-1 - and it carries
+    the Rev 1 conversion layer beside them. That layer is not a mod, so it
+    has no row: the web patcher fetches it by name when the disc is Rev 1.
+    An older manifest without the required layer records is incomplete."""
     directory = Path(directory) if directory else DIST
     manifest = directory / 'manifest.tsv'
     if not manifest.is_file():
@@ -177,8 +179,11 @@ def release_is_complete(directory=None):
             return False
         rows = list(reader)
     import build_patches
+    import disc_data
     names = [row['layer'] for row in rows]
     if names != build_patches.release_file_names() or 'choices' not in rows[0]:
+        return False
+    if not (directory / disc_data.REV1_LAYER).is_file():
         return False
     if any(row.get('state') != 'verified' for row in rows):
         # a release still building (or stopped by a failed check)

@@ -84,6 +84,7 @@ import build                # noqa: E402
 import toolpath  # noqa: E402,F401  (every tool folder on sys.path)
 import build_disc           # noqa: E402
 import build_step_cache     # noqa: E402
+import disc_data            # noqa: E402
 import image_check          # noqa: E402
 import modpack              # noqa: E402
 import mods                 # noqa: E402
@@ -1058,6 +1059,12 @@ def build_release(rev0_in: str, output_in: str, *, port: bool = False, verify: b
             raise RuntimeError('build inputs changed during the release; rerun it')
         write_outputs(output, rev0, key, 'verified' if verify else 'untested')
     else:
+        # Nothing to build, but the outputs are written all the same: the
+        # Rev 1 conversion layer is copied in from src/patches, and a
+        # verified state stays verified.
+        states = {row.get('state') for row in rows.values() if row.get('state')}
+        state = states.pop() if len(states) == 1 else ('verified' if verify else 'untested')
+        write_outputs(output, rev0, key, state)
         print('release: every layer is current; reused', flush=True)
 
 
@@ -1094,11 +1101,24 @@ def write_outputs(output: Path, rev0: Path, key: str, state: str) -> None:
         if mod is ROOT_MOD:
             row.update(source_bytes=str(rev0.stat().st_size), source_chd_sha1=chd_raw_sha1(rev0))
         manifest.append(row)
+    # The Rev 1 -> Rev 0 conversion layer (tools/build_rev1_patch.py) is not
+    # a mod: it has no options, no label and no place in the chain unless the
+    # disc is Rev 1, so it is not in the manifest. The two retail discs never
+    # change, so it is one fixed file committed under src/patches; the
+    # release copies it in, and the web patcher fetches it by name.
+    source_layer = disc_data.REV1_LAYER_SOURCE
+    conversion = output / disc_data.REV1_LAYER
+    if not source_layer.is_file():
+        raise SystemExit(f'release: {source_layer} is missing - it is the'
+                         ' Rev 1 -> Rev 0 conversion layer, run'
+                         ' tools/build_rev1_patch.py to rebuild it')
+    if not conversion.is_file() or conversion.read_bytes() != source_layer.read_bytes():
+        shutil.copyfile(source_layer, conversion)
     write_manifest(output / MANIFEST, manifest)
     patcher = output / PATCHER
     if not patcher.exists() or patcher.read_bytes() != PATCHER_SOURCE.read_bytes():
         shutil.copyfile(PATCHER_SOURCE, patcher)
-    keep = set(release_file_names()) | {MANIFEST, 'README.txt', PATCHER}
+    keep = set(release_file_names()) | {disc_data.REV1_LAYER, MANIFEST, 'README.txt', PATCHER}
     for path in output.iterdir():
         if path.name not in keep:
             print(f'release: removing {path.name}', flush=True)
@@ -1132,7 +1152,10 @@ def write_readme(output: Path) -> None:
         'Use the web patcher:\n'
         'https://ayla6.github.io/megami-ibunroku-persona-translation\n'
         'It applies these layers to your disc and writes a patched disc or a\n'
-        'PPF. Only the original Rev 0 disc is patched.\n'
+        'PPF. Rev 0 is the disc the patches are built on: a Rev 1 disc is\n'
+        'converted to Rev 0 first by rev1-to-rev0.p1mod. A PPF cannot carry\n'
+        'that conversion (it would make the file longer), so a Rev 1 PPF\n'
+        'patches the converted disc, which the patcher hands over too.\n'
         '\n'
         "Each file is a P1MOD layer: one mod's changes to the disc's files, in\n"
         'parts the patcher picks from what else is on (an option of the mod,\n'
@@ -1147,6 +1170,14 @@ def write_readme(output: Path) -> None:
         f'    python {PATCHER} your.bin out.bin {TRANSLATION_LAYERS} <mods>.p1mod\n'
         f'    python {PATCHER} your.bin out.ppf {TRANSLATION_LAYERS} <mods>.p1mod\n'
         "    (--choose 'english-translation(font=small)' picks a mod's choices)\n"
+        '\n'
+        'For a Rev 1 disc, convert it once - every build then starts from the\n'
+        'converted disc (a PPF cannot make the file longer, so it cannot hold\n'
+        'the conversion itself):\n'
+        '\n'
+        f'    python {PATCHER} rev1.bin rev0.bin {disc_data.REV1_LAYER}\n'
+        f'    python {PATCHER} rev0.bin out.bin {TRANSLATION_LAYERS} <mods>.p1mod\n'
+        f'    python {PATCHER} rev0.bin out.ppf {TRANSLATION_LAYERS} <mods>.p1mod\n'
         '\n'
         'From a checkout of the project:\n'
         '\n'

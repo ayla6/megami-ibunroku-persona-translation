@@ -4,8 +4,9 @@
  *
  * A PPF overwrites bytes at offsets and can neither grow nor shrink a file,
  * so it exists only for a chain whose result is the source's length: Rev 0
- * (every release image keeps retail's length). A Rev 1 disc is shorter than
- * Rev 0, so its result has no PPF.
+ * (every release image keeps retail's length). Converting a Rev 1 disc makes
+ * a Rev 0 image, which is 14 sectors longer than the Rev 1 original, so a
+ * Rev 1 PPF is built against the converted disc, not against the original.
  *
  * Layout (PPF3.0, encoding method 2): "PPF30", 0x02, a 50-byte description,
  * image type 0 (BIN), block check 1, undo 0, one zero byte, then the 1024

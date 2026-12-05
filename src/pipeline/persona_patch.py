@@ -18,7 +18,12 @@ This is the Python twin of webpatcher/modpack.js (the page's applier):
 every rule below mirrors it - the layer format, which parts a selection
 applies, the merge, and the layout (files that grow move into freed room or
 past the end, the ISO records and the game's FSECT / FSIZE.DAT follow, each
-written sector gets fresh EDC/ECC). The release checks that it lays out the
+written sector gets fresh EDC/ECC). A layer that brings a disc LAYOUT
+(`rev1-to-rev0.p1mod`, applied first) conforms the clone before that: every
+file the layer does not write is copied from its old extent to its new one
+with the sector address restamped, the target's own sectors and name table
+are written, and FSECT / FSIZE are derived - so the converted disc is the
+target pressing byte for byte. The release checks that it lays out the
 same disc as src/pipeline/build_disc.py, byte for byte (tools/build_patches.py).
 """
 from dataclasses import dataclass
@@ -132,7 +137,7 @@ class Edit:
 
 def parse_layer(blob, name='layer'):
     """{'name', 'title', 'requires', 'choices': [token], 'parts': [(when,
-    [Edit])], 'twins': [[path]]}"""
+    [Edit])], 'twins': [[path]], 'layout': {'files', 'names', 'sectors'}}"""
     if not blob.startswith(MAGIC):
         raise SystemExit(f'{name}: not a P1MOD 1 layer')
     dash = blob.find(b'\n--\t', len(MAGIC) - 1)
@@ -148,7 +153,8 @@ def parse_layer(blob, name='layer'):
     lines = blob[len(MAGIC):dash].decode('utf-8').split('\n')
     if lines[0] != HEADER:
         raise SystemExit(f'{name}: unknown manifest header')
-    pack = {'name': None, 'title': '', 'requires': [], 'choices': [], 'parts': [], 'twins': [], 'ranges': []}
+    pack = {'name': None, 'title': '', 'requires': [], 'choices': [], 'parts': [], 'twins': [],
+            'ranges': [], 'layout': None}
     by_path = []
     for line in lines[1:]:
         kind, cell, before, after = line.split('\t')
@@ -176,10 +182,26 @@ def parse_layer(blob, name='layer'):
     payload = both[runs_size:]
     pos = 0
     current = None
+    places = {}
+    names = None
+    sectors = {}
+    converting = False
     for line in both[:runs_size].decode('ascii').splitlines():
         kind, cell, *cells = line.split('\t')
         if kind == 'twins':
             pack['twins'].append([cell, *cells])
+        elif kind == 'layout':
+            converting = True
+        elif kind == 'place':
+            places[cell] = (int(cells[0]), int(cells[1]))
+        elif kind == 'names':
+            n = int(cell)
+            names = payload[pos:pos + n]
+            pos += n
+        elif kind == 'sector':
+            n = int(cells[0])
+            sectors[int(cell)] = payload[pos:pos + n]
+            pos += n
         elif kind == 'part':
             current = by_path[int(cell)]
         elif kind == 'check':
@@ -196,6 +218,12 @@ def parse_layer(blob, name='layer'):
             pos += n
     if pos != len(payload):
         raise SystemExit(f'{name}: payload bytes left over')
+    if converting:
+        if names is None or not places:
+            raise SystemExit(f'{name}: a layout without places or a name table')
+        if any(len(sector) != SECTOR for sector in sectors.values()):
+            raise SystemExit(f'{name}: a layout sector is not {SECTOR} bytes')
+        pack['layout'] = {'files': places, 'names': names, 'sectors': sectors}
     return pack
 
 
@@ -225,7 +253,7 @@ def defaults(pack):
 
 
 def selected(packs, selection):
-    """The parts that apply, in order, as (name, [Edit], twins)."""
+    """The parts that apply, in order, as (name, [Edit], twins, layout)."""
     chosen = {pack['name']: defaults(pack) for pack in packs}
     for label, tokens in selection.items():
         if label not in chosen:
@@ -268,9 +296,10 @@ def selected(packs, selection):
                         again.spans.append((offset, bytes([value])))
                     edit.scales = []    # resolved into spans, as modpack.selected does
                     chosen_bytes.append(again)
-                out.append((pack['name'], files, pack['twins'] if first else []))
+                out.append((pack['name'], files, pack['twins'] if first else [],
+                            pack['layout'] if first else None))
                 if chosen_bytes:
-                    settings.append((pack['name'] + ' settings', chosen_bytes, []))
+                    settings.append((pack['name'] + ' settings', chosen_bytes, [], None))
                 first = False
     # every setting again after all layers, as modpack.selected does
     return out + settings
@@ -345,6 +374,14 @@ class Disc:
     def write_empty(self, lba):
         self.written[lba] = empty_sector(lba)
         self.sectors = max(self.sectors, lba + 1)
+
+    def write_sectors(self, lba, data):
+        """Whole raw sectors as given, EDC/ECC included: the sectors a layout
+        owns, and the source's own sectors a conform moved."""
+        for n in range(len(data) // SECTOR):
+            self.pending.pop(lba + n, None)
+            self.written[lba + n] = data[n * SECTOR:(n + 1) * SECTOR]
+        self.sectors = max(self.sectors, lba + len(data) // SECTOR)
 
     def write_file(self, lba, data):
         count = max(1, -(-len(data) // 2048))
@@ -426,7 +463,7 @@ def is_raw_file(path, data):
 def merge(disc, layers):
     entries = disc.entries()
     files = {}
-    for name, edits, _twins in layers:
+    for name, edits, _twins, _layout in layers:
         for e in edits:
             if e.path in LAYOUT_FILES:
                 raise SystemExit(f'{name}: {e.path} belongs to the layout')
@@ -523,6 +560,61 @@ def replace_mes(data: bytes, edits: list[EntryEdit]) -> bytes:
 
 
 # --- layout (build_disc.build_to) ---------------------------------------------------
+def layout_tables(layout):
+    """FSECT.DAT and FSIZE.DAT as the layout's places and name order give
+    them (build_disc.layout_tables)."""
+    names = [name.decode('ascii') for name in layout['names'].split(b'\0') if name]
+    fsect, fsize = bytearray(), bytearray()
+    for name in names:
+        path = name.replace('\\', '/').lstrip('/').upper()
+        if path.endswith(';1'):
+            path = path[:-2]
+        place = layout['files'].get(path)
+        if place is None:
+            raise SystemExit(f'the name table holds {name!r}, which the layout does not place')
+        fsect += struct.pack('<I', place[0])
+        fsize += struct.pack('<I', -(-place[1] // 2048) * 2048)
+    return bytes(fsect), bytes(fsize)
+
+
+def conform(disc, layout, base):
+    """Turn the image into the disc `layout` describes (build_disc.conform):
+    every file the layers that brought the layout do not write is copied from
+    the source's extent with its address restamped, the layout's own sectors
+    are written, and the game's file tables come from the places."""
+    origin = disc.entries()
+    for lba in sorted(layout['sectors']):
+        disc.write_sectors(lba, layout['sectors'][lba])
+    for path in sorted(layout['files']):
+        if path in LAYOUT_FILES:
+            continue
+        extent, size = layout['files'][path]
+        if path in base:
+            data = base[path]
+            if is_raw_file(path, data):
+                disc.write_raw(extent, data)
+            else:
+                disc.write_file(extent, data)
+            continue
+        ext, old_size = origin[path][:2]
+        if old_size != size:
+            raise SystemExit(f'{path}: the source holds {old_size} bytes, the layout {size}')
+        if ext == extent:
+            continue                        # the sectors are already the ones we want
+        sectors = -(-size // 2048)
+        for start in range(0, sectors, 256):
+            count = min(256, sectors - start)
+            blob = bytearray(disc.read((ext + start) * SECTOR, count * SECTOR))
+            for n in range(count):
+                at = n * SECTOR + 12
+                blob[at:at + 3] = msf(extent + start + n)
+            disc.write_sectors(extent + start, bytes(blob))
+    fsect, fsize = layout_tables(layout)
+    for name, table in (('FNAME.DAT', layout['names']), ('FSECT.DAT', fsect),
+                        ('FSIZE.DAT', fsize)):
+        disc.write_file(layout['files'][name][0], table)
+
+
 def duplicates_from(groups, entries, written):
     out = []
     for group in groups:
@@ -565,7 +657,10 @@ def duplicate_files(disc, entries, written):
     return [(path, twin) for _s, _e, path, twin in out]
 
 
-def layout(disc, files, entries_in, groups):
+def layout(disc, files, entries_in, groups, base_layout=None, base=None):
+    if base_layout is not None:
+        conform(disc, base_layout, base or {})
+        entries_in = disc.entries()
     pvd = bytearray(disc.user(16))
     volume, = struct.unpack_from('<I', pvd, 80)
     entries = {p: list(e) for p, e in entries_in.items()}
@@ -784,10 +879,20 @@ def main(argv):
     layers = selected(packs, choose)
     disc = Disc(source)
     print(f'persona-patch: {len(packs)} layer(s), {len(layers)} part(s); merging', flush=True)
+    converting = next((i for i, layer in enumerate(layers) if layer[3]), None)
+    base_layout = base = None
+    if converting is not None:
+        if any(layer[3] for layer in layers[converting + 1:]):
+            raise SystemExit('two layers of one run bring a disc layout')
+        base_layout = layers[converting][3]
+        # what the conversion itself leaves: what its layout is built from,
+        # before any later layer grows a file on it
+        base, _entries = merge(disc, layers[:converting + 1])
+        base = {path: bytes(data) for path, data in base.items()}
     files, entries = merge(disc, layers)
-    groups = [g for _n, _f, twins in layers for g in twins]
+    groups = [g for _n, _f, twins, _l in layers for g in twins]
     print('persona-patch: laying the disc out', flush=True)
-    sectors, total = layout(disc, files, entries, groups or None)
+    sectors, total = layout(disc, files, entries, groups or None, base_layout, base)
     if out.lower().endswith('.ppf'):
         if total > disc.source_sectors:
             raise SystemExit('this selection makes the disc larger, which a PPF cannot do - write a .bin')

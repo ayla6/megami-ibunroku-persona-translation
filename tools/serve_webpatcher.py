@@ -73,7 +73,9 @@ def sha1(path):
 
 def verify_patches(directory):
     """(ok, problems): the manifest's every row names a present layer whose
-    SHA-1 matches, and no stray .p1mod hides outside it. The page plans
+    SHA-1 matches, and no stray .p1mod hides outside it. The Rev 1 conversion
+    layer is the one file expected beside the manifest without a row of its
+    own (it is not a mod), and it must be the committed one. The page plans
     its selections from this manifest, so a set that fails here would fail
     mid-apply in the browser. A release still building or testing is served
     as it stands (local serving is for trying it): only publishing needs a
@@ -97,6 +99,20 @@ def verify_patches(directory):
         got = sha1(path)
         if want and got != want:
             problems.append(f'{name}: sha1 {got} != manifest {want}')
+    # The Rev 1 -> Rev 0 conversion layer is not a mod: no manifest row, the
+    # page fetches it by name when the disc is Rev 1. It is part of a release
+    # all the same, and the committed file is what it must be.
+    import disc_data
+    conversion = directory / disc_data.REV1_LAYER
+    if conversion.is_file():
+        seen.add(conversion.name)
+        committed = disc_data.REV1_LAYER_SOURCE
+        if committed.is_file() and sha1(conversion) != sha1(committed):
+            problems.append(f'{conversion.name}: not the committed Rev 1'
+                            ' conversion layer')
+    else:
+        print(f'serve_webpatcher: no {disc_data.REV1_LAYER} here - a Rev 1 disc'
+              ' cannot be converted with this set', flush=True)
     stray = sorted(p.name for p in directory.glob('*.p1mod')
                    if p.name not in seen)
     if stray:

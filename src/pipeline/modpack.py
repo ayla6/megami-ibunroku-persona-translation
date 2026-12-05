@@ -7,6 +7,11 @@ disc with the selected layers applied in order. The layout (relocating a
 file that grows, the ISO records, the game's FNAME / FSECT / FSIZE tables)
 and the EDC/ECC are worked out once, after the merge, by build_disc.build_to
 - so layers never carry checksums and never depend on each other's sectors.
+The one exception is a layer that CONVERTS the disc to another pressing's
+layout (the Rev 1 -> Rev 0 layer, src/patches/): two pressings lay the same
+files out in different places, so that layer carries the target's places and
+the sectors the target's own layout occupies, and build_disc.conform
+rebuilds the disc before any other layer applies to it.
 
 This module is the reference implementation; the browser patcher
 (webpatcher/modpack.js) follows it. Typed Python (AGENTS.md).
@@ -73,6 +78,15 @@ file per mod; its PARTS are what is applied, each under a condition:
                                      at another to free room, and with this
                                      list it never has to read them to find
                                      out (build_disc.duplicate_files)
+      layout 1                       this layer converts the disc to another
+                                     layout: the rows below say which, and the
+                                     layers after it apply to the converted
+                                     disc (build_disc.conform)
+      place  PATH  EXTENT  SIZE      where the file sits on the converted disc
+      names  LENGTH                  FNAME.DAT as the converted disc holds it
+      sector LBA   LENGTH            a sector no file covers, as the converted
+                                     disc holds it (volume descriptor, path
+                                     table, directory record)
 All parts share the one stream, so what two options have in common (the two
 font editions of the translation) is stored once in effect.
 The payload is every `bytes` row's data, in row order; `check` and `bytes`
@@ -152,6 +166,29 @@ class FileEdit:
     entries: list[EntryEdit] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Placement:
+    """Where one file sits on the disc a layout describes."""
+    path: DiscPath
+    extent: int                   # first sector of the file
+    size: int                     # exact byte length (the ISO record's)
+
+
+@dataclass(frozen=True)
+class DiscLayout:
+    """The disc a layer converts to.
+
+    A layer edits the FILES of the disc it applies to, but two pressings of
+    one game can lay the same files out in different places: then no byte
+    edit turns one into the other. The layer that brings such a layout says
+    where every file goes, the game's name table, and the sectors the target's
+    own layout occupies (volume descriptor, path tables, directory records -
+    every sector no file covers). build_disc.conform reconstructs it."""
+    files: dict[DiscPath, Placement]
+    names: bytes                      # FNAME.DAT as the target disc holds it
+    sectors: dict[int, bytes]         # absolute LBA -> that raw 2352-byte sector
+
+
 @dataclass
 class Layer:
     """What is applied as one step: a mod's part (or a whole one-part mod)."""
@@ -163,6 +200,7 @@ class Layer:
     commit: str = ''              # the source it was built from (git describe)
     requires: list[str] = field(default_factory=list)
     twins: list[list[DiscPath]] = field(default_factory=list)   # identical files, extent order
+    layout: DiscLayout | None = None   # the disc this layer converts to, if it does
 
 
 @dataclass
@@ -184,6 +222,7 @@ class Pack:
     requires: list[str] = field(default_factory=list)
     choices: list[tuple[str, str]] = field(default_factory=list)   # (token, name)
     twins: list[list[DiscPath]] = field(default_factory=list)
+    layout: DiscLayout | None = None   # the disc this layer converts to, if it does
 
     ranges: list[RangeSetting] = field(default_factory=list)
     author: str = ''
@@ -214,14 +253,15 @@ def holds(when: str, selection: Selection) -> bool:
 def parts_for(pack: Pack, selection: Selection) -> list[Layer]:
     """The pack's parts that apply to `selection`, as layers, in file order."""
     return [Layer(pack.name + (f'[{part.when}]' if part.when else ''), part.files,
-                  twins=pack.twins)
+                  twins=pack.twins, layout=pack.layout)
             for part in pack.parts if holds(part.when, selection)]
 
 
 def single(layer: Layer) -> Pack:
     """A one-part pack applied whenever its mod is on."""
     return Pack(layer.name, [Part('', layer.files)], layer.title, layer.description,
-                layer.version, layer.commit, list(layer.requires), [], list(layer.twins))
+                layer.version, layer.commit, list(layer.requires), [], list(layer.twins),
+                layer.layout)
 
 
 def one_line(text: str) -> str:
@@ -384,6 +424,16 @@ def write_layer(path: str, pack: Pack | Layer) -> None:
         pack = single(pack)
     runs_rows: list[str] = ['twins\t' + '\t'.join(group) for group in pack.twins]
     payload: list[bytes] = []
+    if pack.layout is not None:
+        runs_rows.append('layout\t1')
+        runs_rows += [f'place\t{place.path}\t{place.extent}\t{place.size}'
+                      for place in (pack.layout.files[path]
+                                    for path in sorted(pack.layout.files))]
+        runs_rows.append(f'names\t{len(pack.layout.names)}')
+        payload.append(pack.layout.names)
+        for lba in sorted(pack.layout.sectors):
+            runs_rows.append(f'sector\t{lba}\t{len(pack.layout.sectors[lba])}')
+            payload.append(pack.layout.sectors[lba])
     for number, part in enumerate(pack.parts):
         runs_rows.append(f'part\t{number}')
         for edit in part.files:
@@ -483,11 +533,31 @@ def read_layer(path: str) -> Pack:
             raise ValueError(f'{path}: unknown row kind {kind!r}')
     pos = 0
     twins: list[list[DiscPath]] = []
+    places: dict[DiscPath, Placement] = {}
+    names: bytes | None = None
+    sectors: dict[int, bytes] = {}
+    converting = False
     current: dict[DiscPath, FileEdit] | None = None
     for line in run_lines:
         kind, cell, *cells = line.split('\t')
         if kind == 'twins':
             twins.append([cell, *cells])
+            continue
+        if kind == 'layout':
+            converting = True
+            continue
+        if kind == 'place':
+            places[cell] = Placement(cell, int(cells[0]), int(cells[1]))
+            continue
+        if kind == 'names':
+            n = int(cell)
+            names = payload[pos:pos + n]
+            pos += n
+            continue
+        if kind == 'sector':
+            n = int(cells[0])
+            sectors[int(cell)] = payload[pos:pos + n]
+            pos += n
             continue
         if kind == 'part':
             current = by_path[int(cell)]
@@ -512,8 +582,18 @@ def read_layer(path: str) -> Pack:
         raise ValueError(f'{path}: {len(payload) - pos} payload bytes left over')
     if name is None:
         raise ValueError(f'{path}: no name row')
+    layout = None
+    if converting:
+        if names is None:
+            raise ValueError(f'{path}: a layout without a name table')
+        if not places:
+            raise ValueError(f'{path}: a layout without a single place')
+        if any(len(sector) != build_disc.SECTOR for sector in sectors.values()):
+            raise ValueError(f'{path}: a layout sector is not {build_disc.SECTOR} bytes')
+        layout = DiscLayout(places, names, sectors)
     return Pack(name, parts, about['title'], about['description'], about['version'],
-                about['commit'], requires, choices, twins, ranges, author=about['author'])
+                about['commit'], requires, choices, twins, layout, ranges,
+                author=about['author'])
 
 
 def bind_ranges(pack: Pack, mod: 'mods.Mod') -> None:
@@ -553,7 +633,7 @@ def layer_from(name: str, source: Source, before: dict[DiscPath, bytes],
             old = source.read(disc_path, raw)
         if new is None:
             new = source.read(disc_path, raw)
-        if old == new:
+        if same_file_data(old, new, raw):
             continue
         if file_formats().get(disc_path)=='mes':
             layer.files.append(FileEdit(disc_path,False,len(old),len(new),entries=prepared_mes_changes(old,new)))
@@ -563,6 +643,58 @@ def layer_from(name: str, source: Source, before: dict[DiscPath, bytes],
                                     source_digest(old, raw) if check_source else None,
                                     spans))
     return layer
+
+
+def layer_from_discs(name: str, before: Source, after: Source,
+                     check_source: bool = False) -> Layer:
+    """The layer that turns one disc's files into another's.
+
+    Every file the first disc holds is compared - a movie by its sector
+    bodies, so one whose extent moved is not an edit - and a file only the
+    second disc holds is refused, because a layer edits the files of the
+    disc it is applied to and cannot create one."""
+    extra = sorted(set(after.entries) - set(before.entries) - LAYOUT_FILES)
+    if extra:
+        raise ValueError(f'{name}: {extra[0]} is not on the disc this layer applies to')
+    layer = Layer(name, [])
+    for disc_path in sorted(set(before.entries) & set(after.entries)):
+        if disc_path in LAYOUT_FILES:
+            continue
+        old = before.read(disc_path, disc_path.endswith('.STR'))
+        new = after.read(disc_path, disc_path.endswith('.STR'))
+        raw = is_raw_file(disc_path, new)
+        if same_file_data(old, new, raw):
+            continue
+        if file_formats().get(disc_path) == 'mes':
+            layer.files.append(FileEdit(disc_path, False, len(old), len(new),
+                                        entries=prepared_mes_changes(old, new)))
+            continue
+        spans = [Span(a, new[a:b]) for a, b in runs(old, new)]
+        layer.files.append(FileEdit(disc_path, raw, len(old), len(new),
+                                    source_digest(old, raw) if check_source else None,
+                                    spans))
+    return layer
+
+
+def disc_layout(before: Source, after: Source) -> DiscLayout:
+    """The layout of `after` as a layer records it: every file's place, the
+    game's name table, and the sectors no file covers (volume descriptor,
+    path tables, directory records) that `before` does not already have at
+    that address. A sector the two discs hold identically needs no edit."""
+    covered: set[int] = set()
+    for extent, size in after.entries.values():
+        covered.update(range(extent, extent + -(-size // 2048)))
+    sectors: dict[int, bytes] = {}
+    for lba in range(after.disc.sectors):
+        if lba in covered:
+            continue
+        sector = after.disc.raw(lba)
+        if lba < before.disc.sectors and sector == before.disc.raw(lba):
+            continue
+        sectors[lba] = sector
+    return DiscLayout({path: Placement(path, extent, size)
+                       for path, (extent, size) in after.entries.items()},
+                      after.read('FNAME.DAT'), sectors)
 
 
 def compact_mes_edit(edit: FileEdit, before: bytes, after: bytes) -> FileEdit:
@@ -805,12 +937,27 @@ def apply(out: str, layers: list[str], image: str | None = None,
     image = image or retail_image()
     source = Source(image)
     try:
-        files, clashes = merge(source, layers, selection)
+        chosen = selected(layers, selection)
+        layout: DiscLayout | None = None
+        base: dict[DiscPath, bytes] | None = None
+        converting = next((i for i, layer in enumerate(chosen) if layer.layout is not None),
+                          None)
+        if converting is not None:
+            if any(layer.layout is not None for layer in chosen[converting + 1:]):
+                raise ValueError('two layers of one run bring a disc layout')
+            layout = chosen[converting].layout
+            # the content the conversion itself leaves: what the layout is
+            # built from, before any later layer grows a file on it
+            base = {path: bytes(data) for path, data
+                    in merge(source, chosen[:converting + 1], strict=False,
+                             track_clashes=False)[0].items()}
+        files, clashes = merge(source, chosen, strict=False)
     finally:
         source.close()
     for (a, b, disc_path), n in sorted(clashes.items()):
         print(f'modpack: {b} rewrites {n} byte(s) of {disc_path} that {a} wrote')
-    changed, volume = build_disc.build_to(image, out, {p: bytes(d) for p, d in files.items()})
+    changed, volume = build_disc.build_to(image, out, {p: bytes(d) for p, d in files.items()},
+                                          layout=layout, base=base)
     with open(os.path.splitext(out)[0] + '.cue', 'w', newline='\r\n') as c:
         c.write(f'FILE "{os.path.basename(out)}" BINARY\n  TRACK 01 MODE2/2352\n'
                 '    INDEX 01 00:00:00\n')
@@ -828,6 +975,9 @@ def show(path: str) -> None:
         print(f'  {"option" if "=" in token else "extra"} {token}: {name}')
     if pack.description:
         print(f'  {pack.description}')
+    if pack.layout is not None:
+        print(f'  layout: {len(pack.layout.files)} file place(s),'
+              f' {len(pack.layout.sectors)} own sector(s)')
     for part in pack.parts:
         print(f'  part {part.when or "(always)"}')
         for edit in part.files:

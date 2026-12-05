@@ -142,9 +142,20 @@ size changers applied first and a low-RAM mode. Layers have none of that:
 - the result is the set of sectors that differ from the player's disc: a disc
   (the player's own file with those sectors in between) or a PPF of them.
 
-Only the original Rev 0 disc is patched. A Rev 1 disc is named and refused:
-converting it would need the whole Rev 0 layout rebuilt in the browser, too
-much work for a disc anyone can replace with the right one.
+Only the original Rev 0 disc is the one the patches are built on. A Rev 1
+disc is converted to Rev 0 first by a conversion layer
+(`rev1-to-rev0.p1mod`, built from the two retail discs): it rewrites the
+files that differ, and its **disc layout** rebuilds the rest - every file
+copied from its Rev 1 extent to its Rev 0 extent with each sector's address
+restamped, the target's own layout sectors and `FNAME.DAT` written, and
+`FSECT` / `FSIZE` derived from the places. The result is the retail Rev 0
+disc byte for byte (`tools/build_rev1_patch.py --check` proves it with every
+applier). It is not a mod - no options, no manifest row - and applies only
+when the disc is Rev 1.
+The conversion makes the disc longer (Rev 1 is 14 sectors shorter), which a
+PPF cannot do, so a Rev 1 PPF is built against the converted Rev 0 disc: the
+patcher writes that disc (un-modded, plain name and cue) and the PPF beside
+it. A Rev 1 `.chd` is not supported: the conversion needs the whole `.bin`.
 
 ### Today
 
@@ -166,7 +177,22 @@ much work for a disc anyone can replace with the right one.
   compression uses LZMA preset 6, with the same raw stream and decoder settings;
   the page decodes it with `lzma.js`, the decoder it already had for CHDs. A
   layer is reproducible byte for byte. Movies are edited as raw 2352-byte
-  sectors. FNAME / FSECT / FSIZE.DAT belong to the layout and are refused in
+  sectors. Where two pressings of one game lay the same files out in
+  different places, a layer may carry the disc's **layout** instead of byte
+  edits for all of it: a `layout 1` row, a `place`
+  row per file (extent and exact size), the target's name table (`names`,
+  the `FNAME.DAT` bytes) and a `sector` row for each raw 2352-byte sector the
+  target's own layout occupies (volume descriptor, path tables, directory
+  records, the padding after the volume). The applier conforms the clone to
+  that layout first - copying every file the layer does not write from the
+  source's extent with each sector's address restamped, writing the edited
+  files, the layout sectors and the name table, and deriving `FSECT` /
+  `FSIZE` from the places - then lays the whole run out on top. Only one
+  layer of a run may carry a layout, and every layer after it applies to the
+  converted disc. `build_disc.conform` is the reference; the browser does the
+  same. Together with the files that differ this reconstructs another
+  pressing's disc byte for byte (`rev1-to-rev0.p1mod`).
+  FNAME / FSECT / FSIZE.DAT belong to the layout and are refused in
   a layer; the game looks files up by name (`CdSearchFileLoc`), so the
   layout updates them by name.
   Layers and release manifests use SHA-1.

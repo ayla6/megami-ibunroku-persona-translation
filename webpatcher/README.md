@@ -1,10 +1,10 @@
 # Web patcher
 
 A static page that applies the release to the player's own disc in the
-browser: they pick their original Rev 0 disc image (a `.bin`, or a `.chd`
-for a PPF), tick options, and get a patched `.bin` plus a generated `.cue`,
-or a PPF. Nothing is uploaded; everything runs locally (apart from the
-optional usage counts below). Works on GitHub
+browser: they pick their original disc image (a Rev 0 `.bin`, a Rev 1
+`.bin`, or a Rev 0 `.chd` for a PPF), tick options, and get a patched `.bin`
+plus a generated `.cue`, or a PPF. Nothing is uploaded; everything runs
+locally (apart from the optional usage counts below). Works on GitHub
 Pages or any static host.
 
 The release uses three foundation layers: `base.p1mod`,
@@ -31,11 +31,21 @@ JavaScript twin of `src/pipeline/modpack.py` and `build_disc.py`.
   before anything renders. An option with `default yes` starts ticked
   when the visitor has no remembered selection.
 - The disc is recognised at once from the manifest: a `.bin` by its size, a
-  CHD by the raw SHA-1 in its header. A Rev 1 disc is named as such and
-  refused - only Rev 0 is patched. The real check happens when a run
-  applies the foundation layers: each checks the SHA-1 of its input files,
-  so a dump of the right size with the wrong contents is refused there.
-- Every layer is checked against its manifest SHA-1 before it is used.
+  CHD by the raw SHA-1 in its header. Rev 1 is recognised too: its conversion
+  layer (`rev1-to-rev0.p1mod`) applies before the base and carries the Rev 0
+  layout (every file's place, the name table and the sectors the layout
+  itself occupies), so the converted disc is the retail Rev 0 disc byte for
+  byte. The conversion makes
+  the disc longer than the Rev 1 original, which a PPF cannot do, so a Rev 1
+  PPF is built against the converted Rev 0 disc, which the run writes or
+  hands over as well. A Rev 1 `.chd` is not recognised at all - converting
+  one would mean unpacking the whole disc - so its `.bin` is needed. The real
+  check happens when a run applies the foundation layers: each checks the
+  SHA-1 of its input files, so a dump of the right size with the wrong
+  contents is refused there.
+- Every layer is checked against its manifest SHA-1 before it is used (the
+  Rev 1 conversion layer has no row, so its hash comes from `features.js`,
+  generated from the committed file).
   The base layer starts downloading as soon as the page opens, and every
   layer fetched stays cached for the visit.
 - `worker.js` merges the selected layers' file edits in memory, then lays
@@ -53,7 +63,12 @@ JavaScript twin of `src/pipeline/modpack.py` and `build_disc.py`.
     and one `REM MOD <layer>(<settings>)` line per layer.
   - **Build PPF**: the changed sectors against the disc's own bytes
     (`ppf.js`, PPF 3.0). A selection that would make the disc larger has no
-    PPF, since a PPF cannot change a file's size.
+    PPF, since a PPF cannot change a file's size. A Rev 1 disc is converted
+    to Rev 0 first and the PPF is built against that converted disc: with a
+    disc folder the converted disc is written beside the original (plain
+    name, no mods, plain cue) and the PPF goes next to it, reading the
+    converted disc back; without one, the converted disc, its cue and the
+    PPF are all downloads.
 - A read of the player's file costs a fixed fraction of a second on some
   devices (Chrome on Android) whatever its size, so a `.bin` is read in a
   few large reads too: what the merge, the layout and the PPF are about to
@@ -73,7 +88,12 @@ JavaScript twin of `src/pipeline/modpack.py` and `build_disc.py`.
   and its cue next to the disc as it goes (nothing held in memory or in
   browser storage, nothing downloaded), and Build PPF writes the PPF and its
   note next to the disc; a PPF this patcher did not
-  write is never overwritten.
+  write is never overwritten. The output is always the Rev 0 disc, so a
+  revision marker in the source's name (`(Rev 1)`) is left out of the
+  output's name. A Rev 1 Build PPF converts the disc into `<disc>.bin` with
+  the plain cue first (nothing patched into it, so no `(Modded)` and no
+  `REM MOD` lines) and builds the PPF against that converted disc; if the
+  converted disc is already there, it is read again instead of rewritten.
 - The page and its layers must be one release: the page carries its
   release in `<html data-release>`, the manifest in its `release` column,
   and a mismatch (a browser that kept an old copy) refreshes the site once

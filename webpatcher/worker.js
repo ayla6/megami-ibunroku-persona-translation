@@ -501,9 +501,19 @@ async function run(msg) {
     }
     throw err;
   }
-  const {files, entries, twins} = merged;
+  const {files, entries, twins, layout} = merged;
   postMessage({type: 'progress', message: 'Laying out the disc'});
-  const plan = await MODPACK.layout(disc, files, entries, twins.length ? twins : null);
+  // a converting layer (Rev 1 -> Rev 0) brings the disc's layout: the disc is
+  // laid out as that layer leaves it first, then this run's files go on top.
+  // `base` is what the conversion itself writes - a file a mod also grows is
+  // laid out again below, never at the old extent's length.
+  let base = null;
+  if (layout) {
+    const at = layers.findIndex(layer => layer.layout);
+    base = (await MODPACK.merge(disc, layers.slice(0, at + 1))).files;
+  }
+  const plan = await MODPACK.layout(disc, files, entries, twins.length ? twins : null,
+                                    layout, base);
   const total = plan.total * SECTOR;
 
   // contiguous runs of changed sectors, in disc order
