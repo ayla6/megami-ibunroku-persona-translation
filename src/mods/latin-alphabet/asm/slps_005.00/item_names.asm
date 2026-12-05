@@ -1,6 +1,9 @@
 ;; Full item/demon names: ten-byte record heads plus overlay-owned tails.
-;; Both wrappers share one bounded head/tail copy. Each tail bank contains
-;; [length][glyphs] in id order; its bitmap includes only records with tails.
+;; Both wrappers share one bounded head/tail copy. Each tail bank holds one
+;; entry per record with a tail, in id order (its bitmap marks those records):
+;; a literal [length 1..127][glyphs], or a two-byte reference to glyphs an
+;; earlier literal already holds, 1 LLLL DDD / DDDDDDDD: L glyphs found D
+;; bytes back from the reference's second byte (name_tails.pack_bank).
 .align 4
 .if ITEM_NAME_FIELD != DEMON_NAME_FIELD
     .error "shared name copy requires equal item/demon head fields"
@@ -49,9 +52,12 @@ name_copy_body:
     nop
     beqz    v0, @@next
     nop
-    lbu     v0, 0(t2)
+    lb      v0, 0(t2)               ; below zero: a two-byte reference
     addiu   t2, t2, 1
-    addu    t2, t2, v0
+    bltz    v0, @@next
+    addiu   t2, t2, 1               ; (delay) a reference's second byte
+    addu    t2, t2, v0              ; a literal's glyphs
+    addiu   t2, t2, -1
 @@next:
     b       @@walk
     addiu   a1, a1, 1
@@ -60,6 +66,15 @@ name_copy_body:
     nop
     lbu     a1, 0(t2)
     addiu   t2, t2, 1
+    sltiu   v0, a1, 0x80
+    bnez    v0, @@copy              ; a literal: its glyphs follow
+    andi    v1, a1, 7               ; (delay) a reference's distance, high bits
+    lbu     v0, 0(t2)
+    sll     v1, v1, 8
+    or      v0, v0, v1
+    subu    t2, t2, v0              ; the glyphs it repeats
+    srl     a1, a1, 3
+    andi    a1, a1, 15              ; how many
 @@copy:
     lbu     v0, 0(t2)
     addiu   t2, t2, 1

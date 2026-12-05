@@ -522,6 +522,7 @@ ff_plan_hold:
 ;; and the box loads its tiles into the page it draws from. Then the new
 ;; line starts its debt.
 ff_msg_open:
+    sw      s2, 0x20(sp)                ; retail's second (the hook's jump took its place)
     lui     t2, hi(ff_msg_debt)
     lhu     t0, lo(ff_msg_debt)(t2)
     lui     t1, 0x8010

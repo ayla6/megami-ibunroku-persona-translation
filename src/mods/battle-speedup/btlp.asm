@@ -458,6 +458,7 @@ bs_plan_hold:
 ;; and the box loads its tiles into the page it draws from. Then the new
 ;; line starts its debt.
 bs_msg_open:
+    sw      s2, 0x20(sp)                ; retail's second (the hook's jump took its place)
     lui     t2, hi(bs_msg_debt)
     lhu     t0, lo(bs_msg_debt)(t2)
     lui     t1, 0x8010

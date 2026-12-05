@@ -862,6 +862,14 @@ def neg_pack(strings):
     return {key: packed[representatives[data]] for key, data in ordered.items()}, pairs
 
 
+# The complete-name block, reserved from the reclaimed negotiation strings:
+# btl_name_copy (btlp/full_names.asm's .area), the battle copy of the item
+# helper (item_names.asm, its register-save frame removed) and the offer gate.
+FULL_NAME_COPY = 364
+FULL_NAME_ITEM_HELPER = 264
+FULL_NAME_OFFER_GATE = 80
+FULL_NAME_BLOCK = FULL_NAME_COPY + FULL_NAME_ITEM_HELPER + FULL_NAME_OFFER_GATE
+
 NEG_STUB = """
 ;; unpacker front for negotiation strings (jumped to from btl_unpack when the string is below the story-battle zone):
 ;; a string of the negotiation zone starting with the marker byte 0 is byte-pair packed with the table at PAIRS
@@ -1074,9 +1082,9 @@ def neg_build(d, rows_by_pos, body):
         full_code_at = None
         for z in merged:
             at = (z[0] + 3) & ~3
-            if at + 660 <= z[1]:
+            if at + FULL_NAME_BLOCK <= z[1]:
                 full_code_at = at
-                z[0] = at + 660
+                z[0] = at + FULL_NAME_BLOCK
                 break
         if full_code_at is None:
             toolbelt.fail('battle names: no bounded home for complete-name helpers')
@@ -1134,15 +1142,15 @@ def neg_build(d, rows_by_pos, body):
                     f'.definelabel OFFER_NAME_BANK, {bank_at:#x}\n'
                     f'.definelabel ANALYZE_NAME_CODE, {analyze_at:#x}\n'
                     '.include "../../latin-alphabet/asm/btlp/offer_name.asm"')
-        # The 660-byte complete-name block: btl_name_copy (364), the item
-        # helper (216), then the offer gate (80 bytes).
+        # The complete-name block: btl_name_copy, the item helper, then the
+        # offer gate.
         body.append(f'.definelabel BTL_FULL_NAME_CODE, {full_code_at:#x}\n'
-                    f'.org {full_code_at + 364:#x}\n'
-                    '.area 216\n'
+                    f'.org {full_code_at + FULL_NAME_COPY:#x}\n'
+                    f'.area {FULL_NAME_ITEM_HELPER}\n'
                     '.include "../../../../build/item_name_copy_btlp.asm"\n'
                     '.endarea\n'
-                    f'.org {full_code_at + 580:#x}\n'
-                    '.area 80\n'
+                    f'.org {full_code_at + FULL_NAME_COPY + FULL_NAME_ITEM_HELPER:#x}\n'
+                    f'.area {FULL_NAME_OFFER_GATE}\n'
                     '.include "../../latin-alphabet/asm/vwf/vwf_offer_gate.asm"\n'
                     '.endarea\n'
                     '.include "../../latin-alphabet/asm/btlp/full_names.asm"\n'
@@ -1698,7 +1706,7 @@ def verify():
         import items
         import name_tails
         import slps
-        bank = bytearray()
+        entries = []
         tails = bytearray((slps.IT_COUNT + 7) // 8)
         english = bytearray((slps.IT_COUNT + 8) // 8)
         for ident, text in name_tails.item_rows():
@@ -1706,8 +1714,8 @@ def verify():
             _, tail = name_tails.split(text, items.FIELD, name_tails.ITEM_MAXLEN, f'item {ident}')
             if tail:
                 tails[(ident - 1) // 8] |= 1 << ((ident - 1) % 8)
-                bank.extend(bytes([len(tail)]) + tail)
-        expected_data = bytes(bank + tails + english)
+                entries.append(tail)
+        expected_data = name_tails.pack_bank(entries) + bytes(tails + english)
         start = _equ('BTLP_NAME_DATA_ADDR')
         end = symbols['btl_name_data_end']
         if (symbols['item_tail_bank_btlp'] != start or end != start + len(expected_data)
