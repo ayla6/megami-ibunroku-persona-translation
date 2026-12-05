@@ -1,7 +1,7 @@
 ;; Spell resolution calls here only when it skips a target.  Preserve the
 ;; retail tint and show the existing miss mark for an actual failed hit.
-.org 0x80029100
-.area 0x214
+.org BATTLE_MISS_CODE
+.area BATTLE_AFFINITY_CODE - BATTLE_MISS_CODE
 spell_miss_tint:
     addiu sp, sp, -32
     sw ra, 28(sp)

@@ -414,31 +414,36 @@ ff_battle_over:
 
 .endarea
 
-;; A timed message line (an enemy's move name, a skill's line, an ailment
-;; line) stays up as long as in retail at any speed. Retail closes one at
-;; whichever comes first: its hold running out (g_btl_msg_timer 0x800F88E4,
-;; set when the line opens: 0x5A or 0xB4 ticks, 0x1E with fast messages,
-;; counted down a tick by the round loop at 0x8009223C, decomp roundflow.c,
-;; which closes the box once it goes below 0), or the turn reaching a point
-;; that closes it (BtlCloseMessage: a move's effect starting, the Persona
-;; coming out, ...). With N ticks to a shown frame both come N times sooner.
-;; So the hold counts shown frames, not ticks (only when the tick about to run
-;; starts a group, FF_CNT 0, the one ff_plan shows), and a close the turn
-;; asks for comes as late as retail's would: ff_msg_debt counts the hidden
-;; ticks since the line opened, which is how many shown frames ahead of
-;; retail the turn is, and the box closes that many frames later
-;; (ff_msg_close). A line opening meanwhile drops that late close and keeps
-;; the hold running, as retail's would. With no group there are no hidden
-;; ticks and this is retail.
+;; A timed message line (an enemy's move name, an ailment line) stays up as
+;; long as in retail at any speed. Retail closes a line at whichever comes
+;; first: its hold running out (g_btl_msg_timer 0x800F88E4, set when the line
+;; opens: 0x5A or 0xB4 ticks, 0x1E with fast messages, counted down a tick by
+;; the round loop at 0x8009223C, decomp roundflow.c, which closes the box once
+;; it goes below 0), or the turn reaching a point that closes it
+;; (BtlCloseMessage: a move's effect starting, the Persona coming out, ...).
+;; With N ticks to a shown frame the hold would end N times sooner, so it
+;; counts shown frames, not ticks (only when the tick about to run starts a
+;; group, FF_CNT 0, the one ff_plan shows). A close the turn asks for stays
+;; retail's: it happens at once. The turn asks for it right before it reuses
+;; the box's VRAM - a summon's or a skill's effect loads its texture over
+;; text page 1 (0x340,0x100, 0x80 x 0x100), where a party member's line and
+;; the box's frame tiles sit - so a box kept open past that point shows the
+;; effect's texels for text and frame.
+;; A line opening is where the turn meets retail's timeline again:
+;; ff_msg_debt counts the hidden ticks since the line opened, the hold retail
+;; has left is the hold less that debt, and when that has run out retail has
+;; closed the box already, so the close is finished before the line opens
+;; (ff_msg_open). The box keeps its frame tiles in the text page it opened on
+;; and reloads them only after a close (BtlBoxLoad), and an enemy's move line
+;; starts the other page: opened on a box retail had closed, its frame and
+;; text would read a page the tiles never went to. With no group there are
+;; no hidden ticks and this is retail.
 .org 0x8009223C
 .area 0x80092270 - 0x8009223C, 0
     jal     ff_msg_hold
     nop
 .endarea
 
-.org 0x8007FEE8                         ; BtlCloseMessage(0)
-    j       ff_msg_close
-    nop
 .org 0x8007FD78                         ; BtlOpenMessage
     j       ff_msg_open
     addiu   sp, sp, -0x30               ; (delay) retail's first
@@ -447,84 +452,105 @@ ff_battle_over:
 ;; it or jumps into it.
 .org BTLP_ORBIT_FREE_ADDR
 .area BTLP_ORBIT_FREE_END - BTLP_ORBIT_FREE_ADDR
-ff_msg_vars:
-    .halfword 0                         ; DEBT: hidden ticks since the line opened
-    .halfword 0                         ; LATE_IN: shown frames until the late close
-    .byte   0, 0, 0, 0                  ; LATE: a late close is due
-FF_MSG_DEBT equ 0
-FF_MSG_LATE_IN equ 2
-FF_MSG_LATE equ 4
+ff_msg_debt:
+    .halfword 0                         ; hidden ticks since the line opened
+    .halfword 0
 
 ;; The round loop's hold, once a tick (was: the timer one tick less, and
-;; BtlCloseMessage below 0).
+;; BtlCloseMessage below 0): a shown tick counts the hold down, a hidden one
+;; adds to the debt while a line holds.
 ff_msg_hold:
     lui     t0, hi(ff_vars)
     lbu     t0, lo(ff_vars + FF_CNT)(t0)
-    lui     t2, hi(ff_msg_vars)
+    lui     t2, hi(ff_msg_debt)
     lui     t3, 0x8010
     bnez    t0, @@hidden                ; a hidden tick comes next
     lh      v0, -0x771C(t3)             ; (delay) g_btl_msg_timer
-    lbu     t1, lo(ff_msg_vars + FF_MSG_LATE)(t2)
+    nop
     addiu   v0, v0, -1
-    bltz    v0, @@expired
+    bgez    v0, @@done
     sh      v0, -0x771C(t3)             ; (delay) one frame less
-    beqz    t1, @@done
-    lhu     t4, lo(ff_msg_vars + FF_MSG_LATE_IN)(t2) ; (delay)
-    nop
-    addiu   t4, t4, -1
-    bgez    t4, @@done
-    sh      t4, lo(ff_msg_vars + FF_MSG_LATE_IN)(t2) ; (delay)
-    b       @@close                     ; the late close: the hold runs on
-    nop
-@@expired:
     sh      zero, -0x771C(t3)           ; below 0: 0, and the box closes
-@@close:
-    sb      zero, lo(ff_msg_vars + FF_MSG_LATE)(t2)
     j       0x8007B4F0                  ; BtlBoxClose (BtlCloseMessage's body)
-    sh      zero, lo(ff_msg_vars + FF_MSG_DEBT)(t2) ; (delay)
+    sh      zero, lo(ff_msg_debt)(t2)   ; (delay)
 @@hidden:
-    lhu     t1, lo(ff_msg_vars + FF_MSG_DEBT)(t2)
+    lhu     t1, lo(ff_msg_debt)(t2)
     blez    v0, @@done                  ; no line holding
     addiu   t1, t1, 1                   ; (delay)
-    sh      t1, lo(ff_msg_vars + FF_MSG_DEBT)(t2)
+    sh      t1, lo(ff_msg_debt)(t2)
 @@done:
     jr      ra
     nop
 
-;; BtlCloseMessage: closes now when no hidden tick ran since the line opened
-;; or no line is holding; when the line's own hold ends first it is left to
-;; it; else the box closes FF_MSG_DEBT shown frames from now (the first close
-;; asked for sets it).
-ff_msg_close:
-    lui     t2, hi(ff_msg_vars)
-    lhu     t0, lo(ff_msg_vars + FF_MSG_DEBT)(t2)
-    lui     t1, 0x8010
-    lh      t3, -0x771C(t1)             ; g_btl_msg_timer
-    beqz    t0, @@now
-    lbu     t4, lo(ff_msg_vars + FF_MSG_LATE)(t2) ; (delay)
-    blez    t3, @@now
-    slt     at, t0, t3                  ; (delay) the close before the hold's end
-    beqz    at, @@left
+;; ff_plan_turn's end (v1 = the turn's speed, a0 = FF_ON, a1 = FF_MULT for
+;; the fast-forward): the `keep-skill-names` option. On, while a party member's
+;; line is up - the box loaded on text page 1, which a skill's or summon's
+;; effect overwrites as soon as it starts - the turn runs one tick a frame,
+;; so the line shows for retail's time and the turn's own close comes when
+;; retail's would; with battle messages off no line opens. Off: the speed
+;; as chosen. Leaf, in ff_plan's registers.
+ff_plan_hold:
+.if MOD_FAST_FORWARD_BATTLE_ANIMATIONS_KEEP_SKILL_NAMES_ON
+    lui     a2, 0x800D
+    lw      a2, -0x13C0(a2)             ; g_btl_text_page
+    lui     a3, 0x800D
+    lhu     a3, -0x134C(a3)             ; g_btl_box_flags
+    xori    a2, a2, 1
+    bnez    a2, @@speed                 ; page 0: no effect loads over it
+    andi    a3, a3, 0x20                ; (delay) BTL_BOX_LOADED: a line is up
+    beqz    a3, @@speed
     nop
-    bnez    t4, @@left                  ; one is due already
-    ori     t5, zero, 1                 ; (delay)
-    sb      t5, lo(ff_msg_vars + FF_MSG_LATE)(t2)
-    sh      t0, lo(ff_msg_vars + FF_MSG_LATE_IN)(t2)
-@@left:
-    jr      ra
+    j       ff_plan_rate
+    ori     v1, zero, 1                 ; (delay) one tick a frame
+@@speed:
+.endif
+    bnez    a0, @@mult                  ; a0 = FF_ON
     nop
-@@now:
-    j       0x8007B4F0                  ; BtlBoxClose
+    j       ff_plan_rate
     nop
+@@mult:
+    multu   v1, a1
+    j       ff_plan_rate
+    mflo    v1                          ; (delay)
 
-;; BtlOpenMessage, after retail's first instruction: a new line starts its
-;; debt and drops a late close.
+;; BtlOpenMessage, after retail's first instruction (sp is its frame). With
+;; hidden ticks since the line opened and a line holding, the hold becomes
+;; retail's (less the debt); once that has run out, retail closed the line
+;; already: the hold is 0, as the round loop leaves it, and the close is
+;; finished now - BtlBoxTick's BTL_BOX_CLOSE_NOW (scale and flags 0, text
+;; page 1, the text reset) - so the line opens on a closed box as in retail
+;; and the box loads its tiles into the page it draws from. Then the new
+;; line starts its debt.
 ff_msg_open:
-    lui     t2, hi(ff_msg_vars)
-    sh      zero, lo(ff_msg_vars + FF_MSG_DEBT)(t2)
-    sb      zero, lo(ff_msg_vars + FF_MSG_LATE)(t2)
+    lui     t2, hi(ff_msg_debt)
+    lhu     t0, lo(ff_msg_debt)(t2)
+    lui     t1, 0x8010
+    beqz    t0, @@fresh                 ; no hidden tick since the line opened
+    lh      t3, -0x771C(t1)             ; (delay) g_btl_msg_timer
+    nop
+    blez    t3, @@fresh                 ; no line holding
+    subu    t3, t3, t0                  ; (delay) the hold retail has left
+    bgtz    t3, @@fresh
+    sh      t3, -0x771C(t1)             ; (delay) the hold as retail has it
+    sh      zero, -0x771C(t1)           ; run out: retail closed the line
+    sw      ra, 0x28(sp)                ; retail's own slot for it
+    sw      a0, 0x30(sp)                ; the arguments' home slots
+    sw      a1, 0x34(sp)
+    sw      a2, 0x38(sp)
+    sw      a3, 0x3C(sp)
+    lui     at, 0x800D
+    ori     t0, zero, 4
+    jal     0x8007B548                  ; BtlBoxTick
+    sb      t0, -0x134A(at)             ; (delay) g_btl_box_step = BTL_BOX_CLOSE_NOW
+    lw      ra, 0x28(sp)
+    lw      a0, 0x30(sp)
+    lw      a1, 0x34(sp)
+    lw      a2, 0x38(sp)
+    lw      a3, 0x3C(sp)
+    lui     t2, hi(ff_msg_debt)
+@@fresh:
     j       0x8007FD80                  ; retail's third on
-    sw      s2, 0x20(sp)                ; (delay) retail's second
+    sh      zero, lo(ff_msg_debt)(t2)   ; (delay) the new line's debt
 .endarea
 
 .org 0x8008FB68
@@ -582,12 +608,8 @@ ff_plan_turn:                           ; v1 = FF_SKILLS
 @@actions:
     lbu     v1, FF_ACTIONS(t0)
 @@mult:
-    lbu     a1, FF_MULT(t0)
-    beqz    a0, ff_plan_rate            ; a0 = FF_ON
-    nop
-    multu   v1, a1
-    j       ff_plan_rate
-    mflo    v1                          ; (delay)
+    j       ff_plan_hold                ; the keep-skill-names option, then FF_MULT
+    lbu     a1, FF_MULT(t0)             ; (delay)
 
 ;; a0 = the frame buffer: while the fast-forward is on, link this buffer's
 ;; ">>" packet first into the last OT entry (the text sprites'). An OT entry's

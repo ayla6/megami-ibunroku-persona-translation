@@ -7,3 +7,5 @@ option	negotiation-inset	on	Correct negotiation inset	Align negotiation text wit
 option	negotiation-inset	off	Original negotiation inset	Use the original negotiation text inset.
 option	spell-miss	on	Show spell misses	Show the MISS marker when a spell misses.
 option	spell-miss	off	Original spell misses	Leave missed spells without a marker.
+option	affinity-marks	on	Show weak and resist	Show WEAK or RESIST over the damage when a hit lands on a weakness or is resisted.
+option	affinity-marks	off	Original damage numbers	Show the damage without WEAK or RESIST.

@@ -94,8 +94,13 @@ class Variants(unittest.TestCase):
             build.assemble_variant(sys.executable, ['black-mark'],
                                    str(Path(tmp) / 'mark.bin'), make_disc=False)
         commands = [str(call.args) for call in run.call_args_list]
-        self.assertEqual(sum("image_replacements.py', 'build'" in c for c in commands), 1)
-        self.assertEqual(sum("image_replacements.py', 'verify'" in c for c in commands), 1)
+        # the tiers' art first (base's battle marks), then the mod's
+        for verb in ('build', 'verify'):
+            self.assertEqual([c.split("'")[-2] for c in commands
+                              if f"image_replacements.py', '{verb}'" in c],
+                             [*sorted(t for t in build._TIERS
+                                      if (Path(build.ROOT) / 'src/mods' / t / 'images.tsv').is_file()),
+                              'black-mark'])
 
     def test_batch_prepares_once_then_assembles_each_variant(self):
         with tempfile.TemporaryDirectory() as tmp, \

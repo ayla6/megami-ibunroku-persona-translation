@@ -2,7 +2,8 @@
 
 Mapping lives in src/porting/btlneg_map.tsv (PSX idx, BOOT addresses,
 Japanese skeleton keys); English is read at runtime from
-data/extracted_text/psp_us/boot_be.tsv. This file is logic only.
+data/extracted_text/psp_us/boot_be.tsv. This file is logic only. A blob row
+names its blob, not a piece: blob_items picks the piece from the Japanese.
 
   python src/porting/port_btlneg.py        # report only
   python src/porting/port_btlneg.py --apply  # write generated
@@ -72,8 +73,9 @@ def load_map():
                          [int(x, 16) for x in r['src'].split(',')],
                          keys, pre, r['tone'] == '1'))
         elif kind == 'blob':
-            addr, item = r['src'].split(':')
-            blob.append((int(r['idx']), int(addr, 16), int(item), keys))
+            # The row names its PSP blob only: which piece is its line comes
+            # from the two Japanese texts (blob_items), never a typed index.
+            blob.append((int(r['idx']), int(r['src'], 16), keys))
         elif kind == 'revrange':
             lo, hi = r['src'].split('-')
             rev.append((int(lo, 16), int(hi, 16), int(r['idx']), keys))
@@ -84,6 +86,57 @@ def load_map():
     for v in ex.values():
         v['src'] = [int(x, 16) for x in v['src'].split(',')]
     return auto, blob, rev, ex
+
+
+def blob_pieces(text):
+    """A blob's pieces: every string its <FFF5> terminates. What follows
+    the last terminator is the next record's bytes, not a piece."""
+    return [piece.strip() for piece in text.split('<FFF5>')[:-1]]
+
+
+def blob_items(blob, ja, msgs, us_blobs):
+    """{PSX idx: piece} for every blob row, from the Japanese alone.
+
+    A PSP blob packs a run of short lines (a member's answers, the demands)
+    into one record; its Japanese twin in the JP EBOOT holds the same pieces
+    in the same order. That twin is the one JP record with as many pieces as
+    the US blob in which every row's PSX Japanese is a piece. A row takes the
+    piece that says its Japanese; where several pieces say the same thing
+    (every member's 'スペルカード！'), the k-th such row in disc order takes
+    the k-th such piece in the order the blob runs against the disc - the
+    blob is stored back to front, so it is read from its end. A blob with
+    fewer copies of a line than the rows (one 'いいえ' shared by two
+    prompts) gives the one it has to all of them. A row no piece matches,
+    or a blob with no single twin, stays a gap."""
+    import match_jp
+    by_blob = {}
+    for idx, ba, _keys in blob:
+        by_blob.setdefault(ba, []).append(idx)
+    jp_records = [blob_pieces(t) for _p, t in toolbelt.read_eboot('psp_jp')
+                  if '<FFF5>' in t]
+    key = lambda text, psx=False: match_jp.norm(text, psx=psx)
+    items = {}
+    for ba, rows in by_blob.items():
+        count = len(us_blobs.get(ba, []))
+        rows = sorted(rows, key=lambda i: msgs[i][0])
+        wanted = [key(ja[i], psx=True) for i in rows]
+        twins = [pieces for pieces in jp_records if len(pieces) == count
+                 and all(w in {key(p) for p in pieces} for w in wanted)]
+        if len(twins) != 1:
+            continue
+        order = list(range(count))[::-1]          # back to front
+        pieces = [key(p) for p in twins[0]]
+        seen = {}
+        for i, w in zip(rows, wanted):
+            same = [n for n in order if pieces[n] == w]
+            rows_same = sum(1 for x in wanted if x == w)
+            k = seen.get(w, 0)
+            seen[w] = k + 1
+            if len(same) == rows_same:
+                items[i] = same[k]
+            elif len(same) == 1:
+                items[i] = same[0]
+    return items
 
 
 def box_text(boot, addr, first=True):
@@ -276,13 +329,15 @@ def _port(apply, force=False):
         if en:
             gen[str(i)] = man[str(i)]
     blobs = {}
-    for _, ba, ii, _ in blob:
+    for _, ba, _ in blob:
         if ba in blobs:
             continue
         for a, k, t in boot:
             if a == ba:
-                blobs[ba] = [s.strip() for s in t.split('<FFF5>')
-                             if s.strip()]
+                blobs[ba] = blob_pieces(t)
+    items = eboot_twin_plan.blob_items(
+        'btlneg-blob', [idx for idx, _ba, _keys in blob],
+        lambda: blob_items(blob, ja, msgs, blobs))
     amap = {a: (k, t) for a, k, t in boot}
     ok, fail, skip = [], [], []
     src_of = {}                    # idx -> its PSP source offsets (provenance)
@@ -312,15 +367,16 @@ def _port(apply, force=False):
         emit(idx, label_prefix(speaker) + pre + body, src,
              man, ok, fail, srcs=addrs, raw_boot=raw_boot)
 
-    for idx, ba, ii, keys in blob:
+    for idx, ba, keys in blob:
         sidx = str(idx)
         src_of[idx] = (ba,)
         if filled(sidx):
             skip.append(idx)
             continue
-        if not all(k in man[sidx][2] for k in keys):
+        if idx not in items or not all(k in man[sidx][2] for k in keys):
             fail.append((idx, 'source mapping does not match destination', '', (ba,)))
             continue
+        ii = items[idx]
         emit(idx, blobs[ba][ii], 'psp-boot blob 0x%x item %d' % (ba, ii),
              man, ok, fail, srcs=(ba,))
 

@@ -303,38 +303,38 @@ id	pos	psp	en
 302	0x6485c	EBOOT:2a52da,EBOOT:2a5312,EBOOT:2a53ac	Mark: No way... for real!?<FFFB><FFF7>But what’s an<L{> ”Avatar”? <FFFC>It’s not<FFF6>gonna <}><S{> ”Avatar”?<FFF6><FFFC>It’s not gonna <}>explode or nothin’, is it...?<FFFB><FFF7>Seriously, what do I<L{> do<FFF6>with <}><S{> do with <}>this<L{> thing? <FFFC>...<FFFC>Hah!<FFF6>Whatever <}><S{> thing?<FFF6><FFFC>...<FFFC>Hah! Whatever <}>it is, it’s mine!
 303	0x64920	EBOOT:2a50d2,EBOOT:2a513a,EBOOT:2a518a,EBOOT:2a51aa,EBOOT:2a51ba	<L{>Ayase: Hey!<FFF6>Don’t <}><S{>Ayase:<FFF6>Hey! Don’t <}>stick me with this weird card...<FFFB><FFF7>...<FFFC>Wait... <FFFC>Is this for real!?<FFFB><FFF7>Is this Avatar thingie<L{> related<FFF6>to Vishnu!? Wow, <}><S{> related to Vishnu!?<FFF6>Wow, <}>that’s some luck!
 304	0x64ef4	EBOOT:2acdc0	Don’t give
-305	0x64f08	EBOOT:2acdc0	Give
+305	0x64f08	EBOOT:2acdc0	Sure, here you go.
 306	0x64f10	EBOOT:2acdc0	You can’t have any!
-307	0x64f18	EBOOT:2acdc0	Yes.
+307	0x64f18	EBOOT:2acdc0	Okay!
 308	0x64f20	EBOOT:2acdc0	No!
 309	0x64f28	EBOOT:2acdc0	Take it, you thief!
 310	0x64f34	EBOOT:2acdc0	Eh, never mind.
 311	0x64f44	EBOOT:2acdc0	Okay.
 312	0x64f4c	EBOOT:2acdc0	No. Way.
 313	0x64f58	EBOOT:2acdc0	Very well, take it.
-314	0x64f60	EBOOT:2acdc0	You don’t get any.
+314	0x64f60	EBOOT:2acdc0	It’s not for you.
 315	0x64f68	EBOOT:2acdc0	Very well.
 316	0x64f70	EBOOT:2acdc0	Out of the question.
-317	0x64f78	EBOOT:2acdc0	Sure, here you go.
-318	0x64f80	EBOOT:2acdc0	I can’t give you any.
+317	0x64f78	EBOOT:2acdc0	Take it!
+318	0x64f80	EBOOT:2acdc0	You don’t get any.
 319	0x64f88	EBOOT:2acdc0	Oh well, sure.
 320	0x64f94	EBOOT:2acdc0	Screw that!
 321	0x64f9c	EBOOT:2acdc0	Here you are.
 322	0x64fa8	EBOOT:2acdc0	I’m afraid not.
 323	0x64fb8	EBOOT:2acdc0	Yes.
 324	0x64fc0	EBOOT:2acdc0	No.
-325	0x64fc8	EBOOT:2acdc0	Give
-326	0x64fd0	EBOOT:2acdc0	No way.
-327	0x64fdc	EBOOT:2acdc0	Okay!
+325	0x64fc8	EBOOT:2acdc0	Here y’go!
+326	0x64fd0	EBOOT:2acdc0	No way! Get lost!
+327	0x64fdc	EBOOT:2acdc0	Fiiiine…
 328	0x64fe4	EBOOT:2acdc0	Nope! Nuh-uh!
-329	0x64ff0	EBOOT:2acdc0	Take it!
-330	0x64ff8	EBOOT:2acdc0	I can’t give you any.
-331	0x65000	EBOOT:2acdc0	Oh well, sure.
-332	0x6500c	EBOOT:2acdc0	No.
-333	0x65014	EBOOT:2acdc0	Here, take it.
+329	0x64ff0	EBOOT:2acdc0	Here, take it.
+330	0x64ff8	EBOOT:2acdc0	Get your own.
+331	0x65000	EBOOT:2acdc0	Oh, all right.
+332	0x6500c	EBOOT:2acdc0	No way.
+333	0x65014	EBOOT:2acdc0	It’s yours.
 334	0x6501c	EBOOT:2acdc0	I can’t give you any.
-335	0x65024	EBOOT:2acdc0	Very well.
-336	0x6502c	EBOOT:2acdc0	No way! Get lost!
+335	0x65024	EBOOT:2acdc0	Alright.
+336	0x6502c	EBOOT:2acdc0	Think again.
 337	0x64eec	EBOOT:2acdc0	Give
 338	0x64efc	EBOOT:2accd0	Yes
 339	0x64f00	EBOOT:2accd0	No
@@ -345,31 +345,31 @@ id	pos	psp	en
 344	0x650c4	EBOOT:2accd0	Wait a minute!
 345	0x6511c	EBOOT:2ad1c0	Give me something.
 346	0x65124	EBOOT:2ad1c0	Get out of here.
-347	0x6512c	EBOOT:2ad1c0	I want a spell card!
+347	0x6512c	EBOOT:2ad1c0	Spell card, please!
 348	0x6513c	EBOOT:2ad1c0	I want something. ❤
 349	0x6514c	EBOOT:2ad1c0	Go away!
-350	0x65158	EBOOT:2ad1c0	Spell card, please!
+350	0x65158	EBOOT:2ad1c0	Spell card! Now!
 351	0x65168	EBOOT:2ad1c0	Give me your stuff!
 352	0x65174	EBOOT:2ad1c0	Get outta here!
-353	0x65180	EBOOT:2ad1c0	Spell card! Now!
+353	0x65180	EBOOT:2ad1c0	I need a spell card.
 354	0x65190	EBOOT:2ad1c0	Compensate me.
 355	0x651a0	EBOOT:2ad1c0	Leave my sight.
-356	0x651a8	EBOOT:2ad1c0	I need a spell card.
+356	0x651a8	EBOOT:2ad1c0	Spell card! Hit me!
 357	0x651b8	EBOOT:2ad1c0	Gimme what you got.
 358	0x651c4	EBOOT:2ad1c0	Get outta here!
-359	0x651d0	EBOOT:2ad1c0	Spell card! Hit me!
+359	0x651d0	EBOOT:2ad1c0	A spell card, please.
 360	0x651e0	EBOOT:2ad1c0	May I have an item?
 361	0x651ec	EBOOT:2ad1c0	Be on your way.
-362	0x651fc	EBOOT:2ad1c0	A spell card, please.
+362	0x651fc	EBOOT:2ad1c0	Um, a spell card?
 363	0x6520c	EBOOT:2ad1c0	Like, gimme an item! ❤
 364	0x6521c	EBOOT:2ad1c0	Just go already!
-365	0x6522c	EBOOT:2ad1c0	Um, a spell card?
+365	0x6522c	EBOOT:2ad1c0	Spell card. Now.
 366	0x6523c	EBOOT:2ad1c0	Fork something over.
 367	0x65248	EBOOT:2ad1c0	Get outta here.
-368	0x65250	EBOOT:2ad1c0	Spell card. Now.
+368	0x65250	EBOOT:2ad1c0	I want a spell card.
 369	0x65260	EBOOT:2ad1c0	Pay me a tribute.
 370	0x6526c	EBOOT:2ad1c0	Get out of my sight.
-371	0x6510c	EBOOT:2ad1c0	I want a spell card.
+371	0x6510c	EBOOT:2ad1c0	I want a spell card!
 372	0x68060	EBOOT:2accd0	...…
 373	0x65498	EBOOT:2a8e94	Fiend
 374	0x65490	EBOOT:2a8ea0	Meta

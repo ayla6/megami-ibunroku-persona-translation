@@ -170,6 +170,33 @@ def unanimous_us(consumer, items):
     return out
 
 
+def blob_items(consumer, keys, compute):
+    """{key: piece} - which piece of its PSP blob each row takes.
+
+    `compute` reads both regions (the PSP-JP twin of the blob) and is called
+    only on a capture or a run with PSP-JP; a replay reads the captured
+    piece numbers, a decision like the offsets, never wording. A row with
+    no piece stays a gap ('none')."""
+    plan = load()
+    if plan:
+        out = {}
+        for key in keys:
+            row = plan['index'].get((consumer, str(key)))
+            if row is None:
+                raise PlanError(f'EBOOT twin plan has no decision for '
+                                f'{consumer}/{key}; recapture')
+            if row.get('split', '').isdigit():
+                out[key] = int(row['split'])
+        return out
+    out = compute()
+    if _capture is not None:
+        for key in keys:
+            _capture.append({'rel': consumer, 'pos': str(key), 'mode': 'blob',
+                             'us_sub': '', 'us_pos': '',
+                             'split': str(out[key]) if key in out else 'none'})
+    return out
+
+
 def record_consumer(consumer, proofs):
     """Capture the consumer-proven rows of one porter pass.
 

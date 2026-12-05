@@ -1,6 +1,8 @@
 """Battle label atlas: English stat labels on the level-up / status screens (in /B/BF.BIN, after tools/btlfont.py).
 
-  python tools/btlstat.py     patch build/B/BF.BIN in place (run after btlfont.py)
+  python tools/btlstat.py         patch build/B/BF.BIN in place (run after btlfont.py)
+  python tools/btlstat.py verify  every chunk's atlas has the labels (run after the last BF.BIN writer:
+                                  the base mod's battle marks re-encode this atlas, image_replacements.py)
 
 /B/BF.BIN holds 67 identical copies of a compressed 4bpp TIM (MES codec, 64x128 words) that BTLP uploads to VRAM
 (960,384): the battle label atlas (menu labels FIGHT/CONTACT.., status names, icons; sprites are 24x12 cells, CLUT 0x79D0).
@@ -89,5 +91,29 @@ def main():
     print(f'btlstat: {n} label atlases patched -> {BF}')
 
 
+def verify():
+    """Every chunk's atlas, found through its pointer as the last writer left it,
+    has each label cell exactly as draw() makes it from the retail atlas."""
+    import battlesheet
+    if not LABELS:
+        print('btlstat: verify: no labels translated')
+        return
+    retail = battlesheet.read_all(open(os.path.join(ROOT, 'data', 'psx', 'B', 'BF.BIN'), 'rb').read()).lower
+    t = tim.parse(retail, 0)
+    want = menu_gfx.unpack(retail, t)
+    draw(want, 256)
+    built = open(BF, 'rb').read()
+    count = 0
+    for a, b in battlesheet.chunks(built):
+        raw = battlesheet.read(built[a:b]).lower
+        pix = menu_gfx.unpack(raw, tim.parse(raw, 0))
+        for text, u, v in LABELS:
+            for y in range(v - ATLAS_V0, v - ATLAS_V0 + 12):
+                if pix[y * 256 + u:y * 256 + u + 24] != want[y * 256 + u:y * 256 + u + 24]:
+                    raise SystemExit(f'btlstat: verify: chunk at {a:#x} lost the {text} label')
+        count += 1
+    print(f'btlstat: verify: {len(LABELS)} labels in all {count} atlases')
+
+
 if __name__ == '__main__':
-    main()
+    verify() if sys.argv[1:] == ['verify'] else main()

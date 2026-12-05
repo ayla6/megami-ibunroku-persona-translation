@@ -1,3 +1,11 @@
+# 2026-12-05
+- Rev 1 to Rev 0 conversion is back for those who don't have the Rev 0 disc. It builds the unmodded Rev 0 disc separately if you're building the PPF. No CHD support for it tho.
+- Fast forward garbled the skill name box at the top because it wasn't meant to last that long in the normal game. So it disappears faster by default now and if you want it to still be readable you can enable the option that slows down the game to the original speed while the box is shown.
+- Fixed negotiation lines that belonged to someone else:
+  - Everyone's "Spell card!" line was the previous party member's (Eriko said Mark's "Spell card! Hit me!").
+  - Lots of the answers when a demon asks for an item were another member's or repeated someone else's, like "Yes." where it should be "Okay!"
+- Option to see a WEAK! and RESIST! when well you hit a weakness or a resistance. Fixes it better in your mind especially when the texts for them are forced to be tiny.
+
 # 2026-11-23
 - Fixed the game freezing when the spell card list opens with a full card pack (discarding or trading a card).
 - Fixed skill and attack names showing an empty box with Battle Speedup on.

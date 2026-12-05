@@ -1393,7 +1393,10 @@ function renderGrid() {
     if (event.target.classList.contains('base')) refreshSettings();
     else followRequirements(event.target);
   };
-  $('settings').onchange = () => refreshSettings();
+  $('settings').onchange = event => {
+    shareToggle(event.target);
+    refreshSettings();
+  };
   $('choices-box').hidden = false;
 }
 
@@ -1437,10 +1440,46 @@ function enableItem(item) {
   followRequirements(box);
 }
 
+/* A toggle two mods offer alike - the same group and the same name, such as
+ * the speed mods' "Keep skill names up" - is one setting: the page shows it
+ * once and every ticked mod that has it takes its value. */
+const toggleKey = input => `${input.dataset.toggle}\n${
+  input.closest('label')?.querySelector('.choice-name')?.textContent || ''}`;
+
+function sharedToggles(input) {
+  return [...document.querySelectorAll('#settings .sub-choices input[data-toggle]')]
+    .filter(other => toggleKey(other) === toggleKey(input));
+}
+
+/* A shared toggle the player changed: the copies under the other mods follow. */
+function shareToggle(input) {
+  if (!input || !input.dataset || !input.dataset.toggle) return;
+  for (const other of sharedToggles(input)) other.checked = input.checked;
+}
+
+/* The first copy under a ticked mod is the one shown; the others are hidden
+ * and take its value (a mod ticked later joins the setting as it stands). */
+function showSharedToggles() {
+  const seen = new Map();
+  for (const input of document.querySelectorAll('#settings .sub-choices input[data-toggle]')) {
+    const card = input.closest('.setting');
+    const item = input.closest('label');
+    if (card && card.hidden) {
+      if (item) item.hidden = false;
+      continue;
+    }
+    const first = seen.get(toggleKey(input));
+    if (first) input.checked = first.checked;
+    else seen.set(toggleKey(input), input);
+    if (item) item.hidden = !!first;
+  }
+}
+
 function refreshSettings() {
   for (const card of document.querySelectorAll('#settings .setting')) {
     card.hidden = !isOn(card.dataset.label);
   }
+  showSharedToggles();
   $('settings-box').hidden = ![...document.querySelectorAll('#settings .setting')]
       .some(card => !card.hidden);
   const warnings = state.rows.filter(row => !isOn(row.label) && featureOf(row.label).warning)

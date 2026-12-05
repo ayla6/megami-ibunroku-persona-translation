@@ -1,0 +1,3 @@
+file	format	entry	member	image	mode	width	height
+B/BF.BIN	battle-mark	0x80	0xF8	weak.png	indexed	64	8
+B/BF.BIN	battle-mark	0xC0	0xF8	resist.png	indexed	64	8

@@ -1,9 +1,9 @@
 kind	key	value	rel	pos	us_sub	us_pos	us_hi_pos	mode	split	speaker
 meta	map:boot_btlmsg	fffeb222faa24d5466d83daa4072ee0e4858d93e								
-meta	map:btlneg	90a11cc6ef4b87f4b81243980be2183585ce63f9								
-meta	matches_sha1	070ee348a3ef1e53673ef11c55326091fbf0fa65								
+meta	map:btlneg	c7a02ffd48a796cddfcabfa6352be84bb94bb5a5								
+meta	matches_sha1	e33fdba90b8e25ae21dab4c4359a1422f66316b8								
 meta	psx:BTLP	b2cba081ee71bd645969ec85ee11dc6ac18f2976								
-meta	rule_sha1	a6947d9a3c436d5dd432e037bb01940bfc775fff								
+meta	rule_sha1	80c1da9688161d34ba70051b6c812184f11d4cda								
 meta	us:EBOOT	b232ccaccfad6704ba3a2c203f70c9fdaafcf7d9								
 meta	us:boot-bin	ffe2a970ebbcb974e5a022f572cbb5892d36f035								
 meta	version	1								
@@ -69,6 +69,75 @@ match			boot_btlmsg	0x6de24	boot	29af42		exact
 match			boot_btlmsg	0x6de38	boot	29af10		exact		
 match			boot_btlmsg	0x6de48	boot	29aef2		exact		
 match			boot_btlmsg	0x6de58	boot	29aed4		exact		
+match			btlneg-blob	79				blob	32	
+match			btlneg-blob	82				blob	31	
+match			btlneg-blob	83				blob	30	
+match			btlneg-blob	84				blob	29	
+match			btlneg-blob	85				blob	28	
+match			btlneg-blob	86				blob	27	
+match			btlneg-blob	87				blob	26	
+match			btlneg-blob	88				blob	25	
+match			btlneg-blob	89				blob	24	
+match			btlneg-blob	90				blob	23	
+match			btlneg-blob	91				blob	22	
+match			btlneg-blob	92				blob	21	
+match			btlneg-blob	93				blob	20	
+match			btlneg-blob	94				blob	19	
+match			btlneg-blob	95				blob	18	
+match			btlneg-blob	96				blob	17	
+match			btlneg-blob	97				blob	16	
+match			btlneg-blob	98				blob	15	
+match			btlneg-blob	99				blob	14	
+match			btlneg-blob	100				blob	13	
+match			btlneg-blob	101				blob	12	
+match			btlneg-blob	102				blob	11	
+match			btlneg-blob	103				blob	10	
+match			btlneg-blob	104				blob	9	
+match			btlneg-blob	105				blob	8	
+match			btlneg-blob	106				blob	7	
+match			btlneg-blob	107				blob	6	
+match			btlneg-blob	108				blob	5	
+match			btlneg-blob	109				blob	4	
+match			btlneg-blob	110				blob	3	
+match			btlneg-blob	111				blob	2	
+match			btlneg-blob	112				blob	1	
+match			btlneg-blob	113				blob	0	
+match			btlneg-blob	353				blob	33	
+match			btlneg-blob	80				blob	1	
+match			btlneg-blob	81				blob	0	
+match			btlneg-blob	115				blob	4	
+match			btlneg-blob	116				blob	2	
+match			btlneg-blob	117				blob	3	
+match			btlneg-blob	300				blob	0	
+match			btlneg-blob	354				blob	5	
+match			btlneg-blob	119				blob	25	
+match			btlneg-blob	120				blob	24	
+match			btlneg-blob	121				blob	23	
+match			btlneg-blob	122				blob	22	
+match			btlneg-blob	123				blob	21	
+match			btlneg-blob	124				blob	20	
+match			btlneg-blob	125				blob	19	
+match			btlneg-blob	126				blob	18	
+match			btlneg-blob	127				blob	17	
+match			btlneg-blob	128				blob	16	
+match			btlneg-blob	129				blob	15	
+match			btlneg-blob	130				blob	14	
+match			btlneg-blob	131				blob	13	
+match			btlneg-blob	132				blob	12	
+match			btlneg-blob	133				blob	11	
+match			btlneg-blob	134				blob	10	
+match			btlneg-blob	135				blob	9	
+match			btlneg-blob	136				blob	8	
+match			btlneg-blob	137				blob	7	
+match			btlneg-blob	138				blob	6	
+match			btlneg-blob	139				blob	5	
+match			btlneg-blob	140				blob	4	
+match			btlneg-blob	141				blob	3	
+match			btlneg-blob	142				blob	2	
+match			btlneg-blob	143				blob	1	
+match			btlneg-blob	144				blob	0	
+match			btlneg-blob	355				blob	26	
+match			btlneg-blob	279				blob	4	
 match			btlneg-sequential	34:0	boot	2a568c		exact		
 match			btlneg-sequential	34:1				exact	none	
 match			consumer:notice	33	boot	2a5776		consumer		

@@ -366,8 +366,22 @@ def assemble_variant(py, patches, disc_path, make_disc=True, source_image=None):
             '1' if option_key('base', 'negotiation-inset') == 'on' else '0']
     mod += ['-definelabel', 'BASE_SPELL_MISS',
             '1' if option_key('base', 'spell-miss') == 'on' else '0']
+    mod += ['-definelabel', 'BASE_AFFINITY_MARKS',
+            '1' if option_key('base', 'affinity-marks') == 'on' else '0']
     if FONT != 'large':
         mod += ['-definelabel', 'FONT_' + FONT.upper(), '1']
+    # Every option of a mod that is on: MOD_<MOD>_<GROUP>_<KEY> is 1 for the
+    # picked key of the group and 0 for the others, so a mod's code can test
+    # its own choices (`.if MOD_FAST_FORWARD_BATTLE_ANIMATIONS_KEEP_SKILL_NAMES_ON`).
+    for name in patches:
+        for group, options in _mods.by_label()[name].groups().items():
+            try:
+                picked = option_key(name, group)
+            except KeyError:
+                picked = options[0].key   # not named: the group's default
+            for choice in options:
+                label = '_'.join((MODS[name][0], group, choice.key)).upper().replace('-', '_')
+                mod += ['-definelabel', label, '1' if choice.key == picked else '0']
     listing = os.path.join(ROOT, 'build', 'armips-main.lst')
     # -erroronwarning: every armips warning (load delay, branch delay slot,
     # ...) is a real runtime bug in this codebase. Never ship an image whose
@@ -421,12 +435,18 @@ def assemble_variant(py, patches, disc_path, make_disc=True, source_image=None):
     if not verify and ENGINE_ONLY:
         run(py, 'write_guard.py', 'check', '--listing', listing)
     run(py, 'casinoprize.py')
-    # Declarative image mods share one compiler and verify their generated art.
-    for label in patches:
+    # Declarative image mods share one compiler and verify their generated art:
+    # the tiers that are on (base's battle marks) first, then the mods.
+    for label in [*sorted(_TIERS), *patches]:
         if Path(_mods.by_label()[label].folder, 'images.tsv').is_file():
             run(py, 'image_replacements.py', 'build', label)
             if verify:
                 run(py, 'image_replacements.py', 'verify', label)
+    if verify and 'english-translation' in _TIERS:
+        # The base mod's battle marks re-encode the stat-label atlas
+        # btlstat.py drew (english-translation's preparation): read the
+        # labels back once every writer is done.
+        run(py, 'btlstat.py', 'verify')
     for label in patches:
         for command in mod_build.commands(_mods.by_label()[label], verify, option_key):
             run(py, *command)

@@ -32,6 +32,9 @@
 ;; drawn width (btl_marker_x, btlp/orig_face.asm), where retail centred
 ;; 12 - n * 4 cells; the room left holds the flat renderer's art adapter.
 ;; btl_marker_name_tail restores the registers the retail continuation reads.
+;; The marker's other centred words - EMPTY in the name row, DYING and ESCAPE
+;; where the hp glyph goes - are fixed retail x's centred on the same x = 12
+;; (-8 for 5 cells, -12 for 6); btl_marker_row_x centres them the same way.
 .org 0x800AA0F8
 .area 0x800AA150 - 0x800AA0F8
     jal     btl_marker_x                ; v0 = the name's x
@@ -50,7 +53,27 @@ btl_sf_flat_art:
     sw      a0, 0x34(sp)                ; V calculation reads the same mapped cell
     j       0x80088FB0
     nop
+;; a0 = a marker text row (x at 0, its text at 4): x = 12 - drawn width / 2.
+;; As btl_marker_x, it changes v0, a0-a3, t2 and t4, and t5/t6.
+btl_marker_row_x:
+    move    t5, ra
+    move    t6, a0
+    jal     btl_marker_x
+    lw      a0, 4(a0)
+    jr      t5
+    sh      v0, 0(t6)
 .endarea
+.org 0x800AA2F0                         ; ESCAPE (its text is already in the row)
+    jal     btl_marker_row_x
+    addiu   a0, s2, -0x16               ; the hp glyph's row
+.org 0x800AA31C                         ; DYING
+    jal     btl_marker_row_x
+    addiu   a0, s2, -0x16
+.org 0x800AA32C
+    sb      t3, -0x31(s2)               ; retail's t2, the same 0x22: t2 is the helper's
+.org 0x800AA3A0                         ; EMPTY (just copied into the name row's buffer)
+    jal     btl_marker_row_x
+    move    a0, s7
 .org 0x80088FA8
     j       btl_sf_flat_art
     nop

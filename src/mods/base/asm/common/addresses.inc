@@ -429,9 +429,28 @@ BTLP_GLYPH_FREE_END equ 0x8007C8DC
 ;; BTLP's BtlFxStepOrbitUnused (decomp src/btlp/fxmotion.c, rev 1 0x800C0840):
 ;; no record points at it and nothing calls it, jumps into it or holds its
 ;; address, so its body holds the speed mods' message hold
-;; (battle-speedup/btlp.asm, fast-forward-battle-animations/btlp.asm).
+;; (battle-speedup/btlp.asm, fast-forward-battle-animations/btlp.asm) and,
+;; in its last 112 bytes, the WEAK/RESIST marks' frames (runtime only,
+;; scratch_map.tsv: one 8-byte cell list per fighter).
 BTLP_ORBIT_FREE_ADDR equ 0x800C2C50
-BTLP_ORBIT_FREE_END equ 0x800C2DE8
+BTLP_ORBIT_FREE_END equ 0x800C2D78
+BTLP_AFFINITY_FRAMES equ 0x800C2D78
+BTLP_AFFINITY_FRAMES_END equ 0x800C2DE8
+;; WEAK/RESIST marks (base option affinity-marks; slps_005.00/affinity_marks.asm,
+;; btlp/affinity_marks.asm). The code follows the MISS helper in the dead libgte
+;; body (WESTERN_PAD_CODE_END's comment: it runs to 0x80029314).
+BATTLE_MISS_CODE equ 0x80029100
+BATTLE_AFFINITY_CODE equ 0x80029220
+BATTLE_AFFINITY_CODE_END equ 0x80029314
+BTL_APPLY_AFFINITY equ 0x80094278       ; BtlApplyAffinity (rev 1 0x800931DC)
+BTL_AFFINITY_LAST equ 0x800F71A4        ; g_btl_affinity_last: eighths of the damage it let through
+BTL_SPAWN_NUMBER_RET equ 0x800859D4     ; BtlSpawnHitNumber (0x8008582C): move v0,a2 before its epilogue
+BTL_ACTOR_AFFINITY equ 0xEB             ; BtlActor padEB: nothing in BTLP reads or writes it
+BTL_ACTOR_RESIST equ 0x5C               ; Char.resist inside BtlActor
+BTL_ACTOR_COUNT equ 14
+AFF_MARK_WEAK equ 1                     ; BTL_ACTOR_AFFINITY values
+AFF_MARK_RESIST equ 2
+AFF_MARK_TOP equ -13                    ; the word's top row: the digits sit at -4..3
 ;; The battle-board ownership directory is allocated by battle_board_text.py
 ;; in reclaimed, immutable source text, never the live stock-number array
 ;; at 0x800F7ED8..0x800F7FF8.

@@ -10,3 +10,4 @@ adv_sf_table	ADV_SF_TABLE_ADDR	ADV_SF_TABLE_ADDR + SF_TABLE_SIZE	ADV small-font 
 dng_sf_table	DNG_SF_TABLE_ADDR	DNG_SF_TABLE_ADDR + SF_TABLE_SIZE	DNG small-font row table (dng/smallfont.asm)
 adv_sf_bufs	ADV_SF_BUFS_ADDR	ADV_SF_BUFS_LIMIT	ADV small-font buffers	dng_sf_bufs	ADV and DNG are overlays of the same slot: never loaded together
 dng_sf_bufs	DNG_SF_BUFS_ADDR	DNG_SF_BUFS_LIMIT	DNG small-font buffers	adv_sf_bufs	ADV and DNG are overlays of the same slot: never loaded together
+affinity_frames	BTLP_AFFINITY_FRAMES	BTLP_AFFINITY_FRAMES_END	WEAK/RESIST marks: the five-cell list a marked damage number is drawn through, one per fighter (btlp/affinity_marks.asm)		

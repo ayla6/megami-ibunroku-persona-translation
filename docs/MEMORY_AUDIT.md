@@ -245,7 +245,13 @@ regenerated after allocation changes.
   both calls go to the VWF emitter and nothing else reaches it.
 - BTLP's `BtlFxStepOrbitUnused` (`BTLP_ORBIT_FREE_ADDR`, 408 bytes): no
   record, call, jump or word reaches it. It holds the speed mods' message hold
-  (the late close of a timed message line).
+  (the message hold's debt) and, in its last 112 bytes
+  (`BTLP_AFFINITY_FRAMES`), the WEAK/RESIST marks' per-fighter cell lists,
+  written at runtime.
+- The dead libgte body after the MISS helper (`BATTLE_AFFINITY_CODE`,
+  `0x80029220..0x80029314`) holds the WEAK/RESIST mark code.
+- `BtlActor` byte `0xEB` (padding: no BTLP instruction reads or writes it)
+  carries a hit's WEAK/RESIST mark from the affinity to the damage number.
 - The top of RAM above the game's last global (`g_seq_handle`,
   `0x801F537C + 0x40 = 0x801F53BC`) holds no fixed data: the main stack grows
   down from the EXE header's `0x801FFFF0` (about 2.6 KB deep in a measured

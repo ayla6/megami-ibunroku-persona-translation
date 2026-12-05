@@ -9,3 +9,5 @@ range	speed	2	4	1	2	Speed (×)	src/mods/battle-speedup/values.tsv
 range	skills	1	4	1	2	Summons and skills (×)	src/mods/battle-speedup/values.tsv	follows=speed
 range	actions	1	4	1	2	Attacks and the rest of a turn (×)	src/mods/battle-speedup/values.tsv	follows=speed
 range	entry	1	4	1	2	Battle entry (×)	src/mods/battle-speedup/values.tsv	follows=speed
+option	keep-skill-names	off	Faster skill names	The turn keeps its speed and the skill name only flashes up.
+option	keep-skill-names	on	Keep skill names up	A party member's skill name stays up as long as in the original game: the turn plays at normal speed while the name shows, so skills and summons take a bit longer. Off, the turn keeps its speed and the name only flashes up (it can't just stay up longer: the skill's effect loads its graphics where the name's letters are). Does nothing with battle messages turned off. With Fast Forward Battle Animations on, its setting is used instead.

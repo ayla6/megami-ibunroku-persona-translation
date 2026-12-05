@@ -21,6 +21,7 @@ import tim
 import pngpage
 import mescodec
 import mes_encode
+import battlesheet
 import mods
 import build_step_cache as cache
 from format_edits import mes_table, SECTOR
@@ -59,7 +60,7 @@ def rules(mod: mods.Mod, art: Path | None = None) -> list[ImageRule]:
             if Path(file).is_absolute() or '..' in Path(file).parts: raise ValueError('invalid image target path')
             asset = (art or Path(mod.folder) / 'assets') / row['image']
             if '..' in Path(row['image']).parts or Path(row['image']).is_absolute(): raise ValueError('invalid image asset path')
-            if row['format'] not in ('bst','battle','tim','mes','mes-image') or row['mode'] not in ('indexed','black-matte'):
+            if row['format'] not in ('bst','battle','tim','mes','mes-image','battle-mark') or row['mode'] not in ('indexed','black-matte'):
                 raise ValueError('unsupported image replacement format or mode')
             rule = ImageRule(file,row['format'],int(row['entry'],0),int(row['member'],0),asset,row['mode'],int(row['width']),int(row['height']))
             if min(rule.entry, rule.member, rule.width, rule.height) < 0:
@@ -68,11 +69,15 @@ def rules(mod: mods.Mod, art: Path | None = None) -> list[ImageRule]:
                 raise ValueError('MES image index outside container')
             if rule.format == 'mes-image' and (rule.mode != 'indexed' or not rule.width or not rule.height):
                 raise ValueError('compressed images require indexed mode and dimensions')
+            if rule.format == 'battle-mark' and (rule.mode != 'indexed' or not rule.width or not rule.height):
+                raise ValueError('battle marks require indexed mode and dimensions')
             result.append(rule)
     for file in {r.file for r in result}:
         formats = {r.format for r in result if r.file == file}
         if 'mes' in formats and len(formats) != 1:
             raise ValueError('MES archive and flat image rules cannot share a file')
+        if 'battle-mark' in formats and len(formats) != 1:
+            raise ValueError('battle mark and other image rules cannot share a file')
     return result
 
 
@@ -128,8 +133,43 @@ def tim_image(data: bytes, at: int) -> Image.Image:
     return indexed_image(palette, indices, info['px_w'], info['h'])
 
 
+def mark_placement(rule: ImageRule, colors: tuple[int, ...]) -> battlesheet.Placement:
+    """A battle mark PNG as indices of the marks' own palette: every opaque
+    pixel must be one of its colours (the palette is shared with the damage
+    digits, so it cannot be rewritten for the art)."""
+    with Image.open(rule.image) as image:
+        if image.size != (rule.width, rule.height):
+            raise ValueError(f'{rule.image.name}: battle mark must be {rule.width}x{rule.height}')
+        rgba = list(pixels(image.convert('RGBA')))
+    lookup: dict[int, int] = {}
+    for index in range(1, len(colors)):
+        if colors[index] and (colors[index] & 0x7FFF) not in lookup:
+            lookup[colors[index] & 0x7FFF] = index
+    indices = bytearray()
+    for r, g, b, a in rgba:
+        if a == 0:
+            indices.append(0)
+        elif a != 255 or rgb15(r, g, b) not in lookup:
+            raise ValueError(f'{rule.image.name}: battle mark colour {(r, g, b, a)} is not in its palette')
+        else:
+            indices.append(lookup[rgb15(r, g, b)])
+    return battlesheet.Placement(rule.entry, rule.member, rule.width, rule.height, bytes(indices))
+
+
+def mark_sheet(current: bytes, group: list[ImageRule]) -> battlesheet.Sheet:
+    """The page as the build has it (btlfont owns item 6), with the art placed."""
+    sheet = battlesheet.read_all(current)
+    colors = battlesheet.palette(sheet)
+    return battlesheet.place(sheet, [mark_placement(rule, colors) for rule in group])
+
+
 def source_image(rule: ImageRule, tree: Path) -> Image.Image:
     data = (tree / rule.file).read_bytes()
+    if rule.format == 'battle-mark':
+        sheet = battlesheet.read_all(data)
+        return indexed_image(battlesheet.palette(sheet),
+                             battlesheet.region(sheet, rule.entry, rule.member, rule.width, rule.height),
+                             rule.width, rule.height)
     if rule.format == 'mes':
         table = mes_table(data)
         blob = mescodec.decode(data[table[rule.entry]*SECTOR+8:table[rule.entry+1]*SECTOR])[0]
@@ -281,6 +321,10 @@ def restore(selected_mods: list[mods.Mod] | None = None) -> None:
         if not dest.exists(): continue
         original=(RETAIL/file).read_bytes();data=bytearray(dest.read_bytes())
         for rule in selected:
+            if rule.format=='battle-mark':
+                # Not reset: item 7 carries btlstat's labels, written before
+                # this, and placing the art again is idempotent.
+                continue
             spans=image_ranges(original,offset(rule,original)) if rule.format!='mes-image' else [(rule.entry,rule.entry+mescodec.decode(original[rule.entry:],512+rule.width*rule.height)[1])]
             for first,last in spans:
                 if last>len(data): raise ValueError('built image file is truncated')
@@ -307,6 +351,9 @@ def build_images(mod: mods.Mod, art: Path | None = None) -> None:
             cache.run('declared archive images',inputs,[cached],generate,cached.with_suffix('.tsv'),context=(hashlib.sha1(current).hexdigest(),))
             if not dest.is_file() or cache._digest(cached) != cache._digest(dest):
                 cache.clone(cached,dest)
+        elif group[0].format=='battle-mark':
+            current=battlesheet.write(current,mark_sheet(current,group))
+            write_changed(dest,current)
         else:
             for rule in group:
                 if rule.format=='mes-image': current=replace_compressed_image(current,rule)
@@ -317,7 +364,18 @@ def build_images(mod: mods.Mod, art: Path | None = None) -> None:
 
 
 def verify_images(mod: mods.Mod, art: Path | None = None) -> None:
-    for rule in rules(mod,art):
+    selected=rules(mod,art)
+    for file in sorted({r.file for r in selected if r.format=='battle-mark'}):
+        # Only the art's own slots: the rest of the page belongs to the
+        # writers before this one (btlfont.py, btlstat.py), which verify it.
+        built=battlesheet.read_all((BUILD/file).read_bytes())
+        colors=battlesheet.palette(built)
+        for r in selected:
+            if r.file!=file: continue
+            art=mark_placement(r,colors)
+            if battlesheet.region(built,art.u,art.v,art.width,art.height)!=art.indices: raise ValueError(f'{file}: battle mark {r.image.name} readback differs')
+    for rule in selected:
+        if rule.format=='battle-mark': continue
         if rule.format=='mes':
             cached=BUILD/'step_cache/images'/mod.slug/'MES.BIN'
             if not cached.is_file() or cache._digest(cached)!=cache._digest(BUILD/rule.file): raise ValueError('built archive differs from validated image cache')
