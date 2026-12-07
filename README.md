@@ -13,6 +13,7 @@ The main script is automatically ported from the PSP game, but there were
 a tiny few amount of lines that are missing from the PSP version,
 the less mechanical of those were translated by someone who chose to be credited as Rei,
 others were machine translated.
+Transcriptions for cutscenes were taken from the [GameFAQs transcript by Peace-Diner](https://gamefaqs.gamespot.com/psp/924580-shin-megami-tensei-persona/faqs/78070).
 You can find out what was or wasn't translated with an
 LLM in [translation/manual](translation/manual),
 or better yet, by going [here](https://github.com/search?q=repo%3Aayla6%2Fmegami-ibunroku-persona-translation+machine-translated+language%3ATSV&type=code&l=TSV).
